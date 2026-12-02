@@ -218,6 +218,8 @@ class PreprocessingPipeline:
                             extra={"region": region, "level": self.config.level, "task": self.config.task},
                         )
             bar.close()
+            if self.sampler.requires_country_pass:
+                self._apply_country_balance_pass(summary)
             self.ctx.mark_done(
                 {
                     "level": self.config.level,
@@ -230,6 +232,38 @@ class PreprocessingPipeline:
                 }
             )
             return self.ctx.run_dir
+
+    def _apply_country_balance_pass(self, summary: dict[str, int]) -> None:
+        """Apply global 1:1 country-level balancing across all region parquets and rewrite `bal` atomically."""
+        self.ctx.log("Applying country-level 1:1 tile balance across all regions", stage="preprocess")
+        meta_parts: list[pd.DataFrame] = []
+        offsets: dict[str, tuple[int, int]] = {}
+        cursor = 0
+        for region in self.config.regions:
+            ckpt = self.region_checkpoint(region)
+            m = pd.read_parquet(ckpt, columns=["region", "tc", "bal"])
+            meta_parts.append(m)
+            offsets[region] = (cursor, cursor + len(m))
+            cursor += len(m)
+        pooled = pd.concat(meta_parts, ignore_index=True)
+        country_bal = self.sampler.balance_country_tiles(pooled)
+        # Preserve empty tiles (if 3-way) while replacing res/nres `bal` flags with the country-balanced mask
+        is_empty = (pooled["tc"] == "empty").to_numpy()
+        final_bal = np.where(is_empty, pooled["bal"].to_numpy(dtype=bool), country_bal)
+
+        for region in self.config.regions:
+            lo, hi = offsets[region]
+            ckpt = self.region_checkpoint(region)
+            df = pd.read_parquet(ckpt)
+            df["bal"] = final_bal[lo:hi]
+            tmp = ckpt.with_suffix(".tmp.parquet")
+            df.to_parquet(tmp, index=False)
+            tmp.replace(ckpt)
+            summary[region] = int(df["bal"].sum())
+        self.ctx.log(
+            f"Country balance complete: {int(country_bal.sum()):,} balanced res/nres tiles across {len(self.config.regions)} regions",
+            stage="preprocess",
+        )
 
 
 def _run_region_worker(

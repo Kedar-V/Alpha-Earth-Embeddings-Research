@@ -6,6 +6,7 @@ from ae_landuse.preprocessing.rings import RingFeatureExtractor, build_ring_kern
 from ae_landuse.preprocessing.sampler import (
     AreaBalanceSampler,
     BaseBalanceSampler,
+    CountryTileBalanceSampler,
     TileBalanceSampler,
     make_balance_sampler,
 )
@@ -13,6 +14,7 @@ from ae_landuse.preprocessing.sampler import (
 __all__ = [
     "AreaBalanceSampler",
     "BaseBalanceSampler",
+    "CountryTileBalanceSampler",
     "TileBalanceSampler",
     "make_balance_sampler",
     "LabelBuilder",

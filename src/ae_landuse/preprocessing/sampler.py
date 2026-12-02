@@ -1,4 +1,4 @@
-"""Pluggable balancing strategies for building/tile sampling (area-first vs tile-only)."""
+"""Pluggable balancing strategies for building/tile sampling (area-first, per-city tile, or country-level tile)."""
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -7,11 +7,13 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
-BalanceStrategy = Literal["area_balance", "tile_balance"]
+BalanceStrategy = Literal["area_balance", "tile_balance", "country_tile_balance"]
 
 
 class BaseBalanceSampler(ABC):
     """Abstract strategy controlling building pre-filtering and 1:1 tile balancing."""
+
+    requires_country_pass: bool = False
 
     def __init__(self, seed: int = 42) -> None:
         self.seed = seed
@@ -21,10 +23,19 @@ class BaseBalanceSampler(ABC):
         """Return a boolean Series (aligned to `buildings.index`) of buildings to tile."""
 
     def balance_tiles(self, tiles: pd.DataFrame) -> np.ndarray:
-        """Balance 1:1 residential vs non-residential tiles by `tc`."""
+        """Per-region 1:1 balance of residential vs non-residential tiles by `tc`."""
+        return self._balance_one_to_one(tiles)
+
+    def balance_country_tiles(self, tiles: pd.DataFrame) -> np.ndarray:
+        """Optional country-wide 1:1 balance after pooling all regions (default: keep per-region `bal`)."""
+        if "bal" in tiles.columns:
+            return tiles["bal"].to_numpy(dtype=bool)
+        return self._balance_one_to_one(tiles)
+
+    def _balance_one_to_one(self, tiles: pd.DataFrame) -> np.ndarray:
         rng = np.random.default_rng(self.seed)
-        res_idx = tiles.index[tiles["tc"] == "res"].to_numpy()
-        nres_idx = tiles.index[tiles["tc"] == "nres"].to_numpy()
+        res_idx = np.flatnonzero((tiles["tc"] == "res").to_numpy())
+        nres_idx = np.flatnonzero((tiles["tc"] == "nres").to_numpy())
         n = min(len(res_idx), len(nres_idx))
         bal = np.zeros(len(tiles), dtype=bool)
         if n > 0:
@@ -34,7 +45,7 @@ class BaseBalanceSampler(ABC):
 
 
 class AreaBalanceSampler(BaseBalanceSampler):
-    """Original two-stage strategy: 1:1 area-balance buildings first, then 1:1 tile balance."""
+    """Original two-stage strategy: 1:1 area-balance buildings first, then 1:1 per-city tile balance."""
 
     def select_buildings(self, buildings: pd.DataFrame) -> pd.Series:
         rng = np.random.default_rng(self.seed)
@@ -61,10 +72,27 @@ class AreaBalanceSampler(BaseBalanceSampler):
 
 
 class TileBalanceSampler(BaseBalanceSampler):
-    """Single-stage strategy: keep all labelled buildings, tile everything, then 1:1 tile balance."""
+    """Per-city tile balance: keep all labelled buildings, tile everything, then 1:1 balance per city."""
 
     def select_buildings(self, buildings: pd.DataFrame) -> pd.Series:
         return pd.Series(True, index=buildings.index)
+
+
+class CountryTileBalanceSampler(BaseBalanceSampler):
+    """Country-wide tile balance: keep all labelled buildings & tiles per city, then 1:1 balance across the full country."""
+
+    requires_country_pass: bool = True
+
+    def select_buildings(self, buildings: pd.DataFrame) -> pd.Series:
+        return pd.Series(True, index=buildings.index)
+
+    def balance_tiles(self, tiles: pd.DataFrame) -> np.ndarray:
+        """Defer balancing at the per-city stage; keep all labelled res/nres tiles."""
+        return tiles["tc"].isin(["res", "nres"]).to_numpy(dtype=bool)
+
+    def balance_country_tiles(self, tiles: pd.DataFrame) -> np.ndarray:
+        """Apply global 1:1 res/nres tile balancing across all pooled regions of a country."""
+        return self._balance_one_to_one(tiles)
 
 
 def make_balance_sampler(strategy: BalanceStrategy, seed: int = 42) -> BaseBalanceSampler:
@@ -73,4 +101,8 @@ def make_balance_sampler(strategy: BalanceStrategy, seed: int = 42) -> BaseBalan
         return AreaBalanceSampler(seed=seed)
     if strategy == "tile_balance":
         return TileBalanceSampler(seed=seed)
-    raise ValueError(f"Unknown balance strategy {strategy!r}; expected 'area_balance' or 'tile_balance'")
+    if strategy == "country_tile_balance":
+        return CountryTileBalanceSampler(seed=seed)
+    raise ValueError(
+        f"Unknown balance strategy {strategy!r}; expected 'area_balance', 'tile_balance', or 'country_tile_balance'"
+    )

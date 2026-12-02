@@ -196,9 +196,9 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--task", choices=["2way", "3way"], required=True)
     ap.add_argument(
         "--balance-strategy",
-        choices=["area_balance", "tile_balance"],
+        choices=["area_balance", "tile_balance", "country_tile_balance"],
         default="tile_balance",
-        help="Sampling balance strategy: area_balance (building-area first) or tile_balance (tile-level only)",
+        help="Sampling strategy: area_balance, tile_balance (per-city), or country_tile_balance (pooled country)",
     )
     ap.add_argument("--no-rings", action="store_true", help="Disable 384-dim AE ring features")
     ap.add_argument("--regions", default="", help="Comma-separated regions (default: all 10 US regions)")

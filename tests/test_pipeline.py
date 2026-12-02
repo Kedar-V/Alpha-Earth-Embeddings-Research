@@ -13,6 +13,7 @@ from ae_landuse.preprocessing.labels import classify_share_3way, map_overture_cl
 from ae_landuse.preprocessing.rings import RingFeatureExtractor, build_ring_kernel
 from ae_landuse.preprocessing.sampler import (
     AreaBalanceSampler,
+    CountryTileBalanceSampler,
     TileBalanceSampler,
     make_balance_sampler,
 )
@@ -65,6 +66,25 @@ def test_tile_balance_sampler():
     assert bal.sum() == 8
     assert (tiles.loc[bal, "tc"] == "res").sum() == 4
     assert (tiles.loc[bal, "tc"] == "nres").sum() == 4
+
+
+def test_country_tile_balance_sampler():
+    sampler = make_balance_sampler("country_tile_balance", seed=42)
+    assert isinstance(sampler, CountryTileBalanceSampler)
+    assert sampler.requires_country_pass is True
+
+    # City A is res-heavy (8 res, 2 nres); City B is nres-heavy (2 res, 8 nres).
+    # Per-city tile_balance would yield 4 + 4 = 8 tiles; country_tile_balance yields 20 tiles (10 res + 10 nres).
+    city_a = pd.DataFrame({"region": "A", "tc": ["res"] * 8 + ["nres"] * 2})
+    city_b = pd.DataFrame({"region": "B", "tc": ["res"] * 2 + ["nres"] * 8})
+    assert sampler.balance_tiles(city_a).all()
+    assert sampler.balance_tiles(city_b).all()
+
+    pooled = pd.concat([city_a, city_b], ignore_index=True)
+    bal = sampler.balance_country_tiles(pooled)
+    assert bal.sum() == 20
+    assert (pooled.loc[bal, "tc"] == "res").sum() == 10
+    assert (pooled.loc[bal, "tc"] == "nres").sum() == 10
 
 
 def test_config_rejects_invalid_balance_strategy():
