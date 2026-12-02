@@ -203,6 +203,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--no-rings", action="store_true", help="Disable 384-dim AE ring features")
     ap.add_argument("--regions", default="", help="Comma-separated regions (default: all 10 US regions)")
     ap.add_argument("--fetch", action="store_true", help="Run data fetchers before preprocessing")
+    ap.add_argument("--data-root", type=Path, default=None, help="Root directory for pipeline_data (default: <repo>/pipeline_data)")
     ap.add_argument("--preprocess-dir", type=Path, default=None, help="Existing preprocess dir to reuse/resume")
     ap.add_argument("--train-dir", type=Path, default=None, help="Existing train dir to resume")
     ap.add_argument("--skip-ghsl", action="store_true")
@@ -215,7 +216,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     regions = tuple(r.strip() for r in args.regions.split(",") if r.strip()) if args.regions else tuple(sorted(US_REGIONS))
-    paths = PathsConfig().resolved()
+    paths = PathsConfig(data_root=args.data_root).resolved()
     cfg = PipelineConfig(
         level=args.level,
         task=args.task,

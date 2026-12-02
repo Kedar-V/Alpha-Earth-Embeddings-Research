@@ -9,7 +9,7 @@ import rasterio
 
 from ae_landuse.config import MOLLWEIDE_CRS
 
-DEFAULT_SMOD_PATH = Path("data/ghsl/smod/GHS_SMOD_E2025_GLOBE_R2023A_54009_1000_V2_0.tif")
+DEFAULT_SMOD_PATH = Path("pipeline_data/raw/ghsl/smod/GHS_SMOD_E2025_GLOBE_R2023A_54009_1000_V2_0.tif")
 
 SMOD_L2_NAMES: dict[int, str] = {
     30: "urban_centre",
