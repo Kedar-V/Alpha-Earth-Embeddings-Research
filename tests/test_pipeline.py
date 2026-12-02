@@ -1,0 +1,118 @@
+"""Unit tests for ae_landuse modular pipeline components."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+from ae_landuse.config import AE_BANDS, PipelineConfig, RING_COLS, S2_FOOTPRINT_COLS, S2_TILE_COLS
+from ae_landuse.fetch.alphaearth import dequantize_aef
+from ae_landuse.ghsl.pipeline import raw_to_soft
+from ae_landuse.preprocessing.labels import balance_area_one_to_one, classify_share_3way, map_overture_class
+from ae_landuse.preprocessing.rings import RingFeatureExtractor, build_ring_kernel
+from ae_landuse.s2.footprint import features_from_chip
+from ae_landuse.s2.tile import TileS2Extractor
+from ae_landuse.training.metrics import Evaluator
+from ae_landuse.training.model import FootprintViTFusion
+
+
+def test_config_rejects_footprint_3way():
+    with pytest.raises(ValueError, match="footprint"):
+        PipelineConfig(level="footprint", task="3way")
+
+
+def test_config_side_columns():
+    cfg_fp = PipelineConfig(level="footprint", task="2way", use_rings=False)
+    assert cfg_fp.side_columns == S2_FOOTPRINT_COLS
+
+    cfg_tile = PipelineConfig(level="tile", task="3way", use_rings=True)
+    assert cfg_tile.side_columns == S2_TILE_COLS + RING_COLS
+    assert len(cfg_tile.side_columns) == 10 + 384
+
+
+def test_overture_class_mapping():
+    assert map_overture_class("house") == ("single_family", 1)
+    assert map_overture_class("warehouse") == ("industrial", 0)
+    assert map_overture_class("garage") == (None, None)
+    assert map_overture_class(None) == (None, None)
+    assert map_overture_class("unknown_foo") == (None, None)
+
+
+def test_area_balance_one_to_one():
+    df = pd.DataFrame({"y_res": [1, 1, 1, 1, 0, 0], "area": [100.0, 100.0, 100.0, 100.0, 150.0, 50.0]})
+    kept = balance_area_one_to_one(df, seed=42)
+    assert kept.loc[df["y_res"] == 0].all()
+    assert df.loc[kept & (df["y_res"] == 1), "area"].sum() >= 200.0
+
+
+def test_dequantize_aef_bounds():
+    vals = np.array([-127, 0, 127], dtype=np.int8)
+    out = dequantize_aef(vals)
+    assert out[1] == 0.0
+    assert out[0] < 0.0 and out[2] > 0.0
+    assert np.all(np.abs(out) <= 1.0)
+
+
+def test_ring_extractor_shape_and_constant_field():
+    k = build_ring_kernel(0, 50)
+    assert k.ndim == 2 and k.sum() > 0
+    ae = np.ones((len(AE_BANDS), 50, 50), dtype=np.float32) * 0.5
+    ext = RingFeatureExtractor()
+    df = ext.extract(ae, rows=np.array([25, 26]), cols=np.array([25, 26]))
+    assert df.shape == (2, 384)
+    assert np.allclose(df["r50_mean_A00"].to_numpy(), 0.5, atol=1e-4)
+    assert np.allclose(df["r50_std_A00"].to_numpy(), 0.0, atol=1e-4)
+
+
+def test_tile_s2_extractor():
+    raw = np.full((4, 16, 16), 1000.0, dtype=np.float32)
+    raw[3] = 2000.0  # NIR > Red -> positive NDVI
+    ext = TileS2Extractor(mosaics_dir=PipelineConfig().paths.resolved().s2_mosaics_dir)
+    df = ext.extract_from_array(raw, rows=np.array([8]), cols=np.array([8]))
+    assert tuple(df.columns) == S2_TILE_COLS
+    assert df.loc[0, "s2t_c_ndvi"] > 0.3
+    assert np.isclose(df.loc[0, "s2t_w_contrast_small"], 0.0, atol=1e-4)
+
+
+def test_footprint_s2_features_from_chip():
+    chip = np.full((4, 8, 8), 1200.0, dtype=np.float32)
+    chip[3] = 2400.0
+    feats = features_from_chip(chip[0], chip[1], chip[2], chip[3], area_m2=250.0, compactness=0.8)
+    assert set(feats.keys()) == set(S2_FOOTPRINT_COLS)
+    assert feats["s2_ok"] == 1.0
+    assert feats["s2_ndvi"] > 0.3
+
+
+def test_ghsl_raw_to_soft_and_evaluator():
+    pr, pn, valid = raw_to_soft(np.array([80, 60, 0, 255]), np.array([0, 1, 0, 0]))
+    assert valid.tolist() == [True, True, True, False]
+    assert np.isclose(pr[0], 0.8) and np.isclose(pn[0], 0.0)
+    assert np.isclose(pr[1], 0.0) and np.isclose(pn[1], 0.6)
+
+    df = pd.DataFrame(
+        {
+            "region": ["A", "A", "A"],
+            "tc": ["res", "nres", "empty"],
+            "tr": [0.8, 0.0, 0.0],
+            "tn": [0.0, 0.7, 0.0],
+            "pr": [0.8, 0.1, 0.02],
+            "pn": [0.1, 0.6, 0.02],
+        }
+    )
+    pooled_3, per_city_3 = Evaluator(task="3way").score_frame(df)
+    assert pooled_3["acc"] == 1.0 and pooled_3["macro_f1"] == 1.0
+    assert len(per_city_3) == 1
+
+    pooled_2, _ = Evaluator(task="2way").score_frame(df.iloc[:2])
+    assert pooled_2["acc"] == 1.0 and pooled_2["macro_f1"] == 1.0
+
+
+def test_vit_fusion_forward_shapes():
+    net = FootprintViTFusion(side_dim=394)
+    grid = torch.randn(4, 65, 16, 16)
+    grid[:, -1] = 1.0
+    ae_mean = torch.randn(4, 64)
+    side = torch.randn(4, 394)
+    out = net(grid, ae_mean, side)
+    assert out.shape == (4, 2)
