@@ -82,9 +82,12 @@ class ViTTrainer:
 
     def _load_dataset(self) -> pd.DataFrame:
         ckpt_dir = self.preprocess_dir / "checkpoints"
-        cols = ["region", "utm_x", "utm_y", "bidx", "tc", "tr", "tn", *AE_BANDS, *self.config.side_columns]
-        parts = [pd.read_parquet(ckpt_dir / f"{reg}.parquet", columns=cols) for reg in self.config.regions]
-        return pd.concat(parts, ignore_index=True)
+        cols = ["region", "utm_x", "utm_y", "bidx", "tc", "tr", "tn", "bal", *AE_BANDS, *self.config.side_columns]
+        parts = [
+            pd.read_parquet(ckpt_dir / f"{reg}.parquet", columns=cols, filters=[("bal", "==", True)])
+            for reg in self.config.regions
+        ]
+        return pd.concat(parts, ignore_index=True).drop(columns=["bal"])
 
     def run_folds(self, fold_indices: list[int], device_str: str) -> None:
         device = torch.device(device_str)
