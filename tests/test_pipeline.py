@@ -9,6 +9,7 @@ import torch
 from ae_landuse.config import AE_BANDS, PipelineConfig, RING_COLS, S2_FOOTPRINT_COLS, S2_TILE_COLS
 from ae_landuse.fetch.alphaearth import dequantize_aef
 from ae_landuse.ghsl.pipeline import raw_to_soft
+from ae_landuse.ghsl.smod import SMODTagger
 from ae_landuse.preprocessing.labels import classify_share_3way, map_overture_class
 from ae_landuse.preprocessing.rings import RingFeatureExtractor, build_ring_kernel
 from ae_landuse.preprocessing.sampler import (
@@ -152,6 +153,14 @@ def test_ghsl_raw_to_soft_and_evaluator():
 
     pooled_2, _ = Evaluator(task="2way").score_frame(df.iloc[:2])
     assert pooled_2["acc"] == 1.0 and pooled_2["macro_f1"] == 1.0
+
+
+def test_smod_tagger_known_points():
+    tagger = SMODTagger()
+    # Manhattan (urban), Sahara desert (rural)
+    codes, l1, l2 = tagger.tag_points(np.array([-73.985, 12.0]), np.array([40.758, 22.0]), src_crs="EPSG:4326")
+    assert codes[0] == 30 and l1[0] == "urban" and l2[0] == "urban_centre"
+    assert l1[1] == "rural"
 
 
 def test_vit_fusion_forward_shapes():
