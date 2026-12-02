@@ -59,7 +59,7 @@ def _preprocess_india(ind_prep_dir: Path | None) -> Path:
         paths=paths,
     )
     pipe = PreprocessingPipeline(cfg, run_dir=ind_prep_dir)
-    return pipe.run(force=False, workers=4)
+    return pipe.run(force=False, workers=2)
 
 
 def _train_us_full(
