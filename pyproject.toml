@@ -19,6 +19,7 @@ dependencies = [
     "scipy>=1.11",
     "shapely>=2.0",
     "torch>=2.0",
+    "tqdm>=4.66",
     "psutil>=5.9",
     "matplotlib>=3.7",
 ]

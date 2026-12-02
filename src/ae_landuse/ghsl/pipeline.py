@@ -1,4 +1,4 @@
-"""GHSL 2-way and 3-way baseline pipeline on Mollweide 10m tiles."""
+"""GHSL 2-way and 3-way baseline pipeline on Mollweide 10m tiles with tqdm + submit-job observability."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pyproj
 import rasterio
-import rasterio.merge
+from tqdm.auto import tqdm
 
 from ae_landuse.config import MOLLWEIDE_CRS, PipelineConfig
 from ae_landuse.run_context import RunContext
@@ -80,23 +80,39 @@ class DualGHSLMosaic:
 
 
 class GHSLPipeline:
-    """Evaluates GHSL baseline on preprocessed tiles (2-way or 3-way) and saves artifacts."""
+    """Evaluates GHSL baseline on preprocessed tiles (2-way or 3-way) and saves observable artifacts."""
 
     def __init__(self, config: PipelineConfig, run_dir: Path | None = None) -> None:
         self.config = config
         self.paths = config.paths.resolved()
         self.evaluator = Evaluator(task=config.task)
         base_out = self.paths.outputs_dir / f"ghsl_{config.task}"
-        self.ctx = RunContext(base_dir=base_out, run_dir=run_dir)
+        self.ctx = RunContext(
+            base_dir=base_out,
+            run_dir=run_dir,
+            launch_meta={"task": config.task, "regions": ",".join(config.regions)},
+        )
 
     def evaluate_preprocessed(self, preprocess_dir: Path) -> tuple[dict[str, Any], pd.DataFrame]:
         """Sample GHSL at the preprocessed tile centres and compute per-city + pooled metrics."""
         ckpt_dir = Path(preprocess_dir) / "checkpoints"
         frames: list[pd.DataFrame] = []
 
-        with DualGHSLMosaic.open(self.paths.ghsl_built_s_dir, self.paths.ghsl_nres_dir) as mosaic:
-            for idx, region in enumerate(self.config.regions, start=1):
-                tiles = pd.read_parquet(ckpt_dir / f"{region}.parquet", columns=["region", "utm_x", "utm_y", "tc", "tr", "tn"])
+        with self.ctx, DualGHSLMosaic.open(self.paths.ghsl_built_s_dir, self.paths.ghsl_nres_dir) as mosaic:
+            bar = tqdm(
+                enumerate(self.config.regions, start=1),
+                total=len(self.config.regions),
+                desc=f"GHSL eval ({self.config.task})",
+                unit="region",
+                dynamic_ncols=True,
+            )
+            self.ctx.update_progress(stage="ghsl", completed=0, total=len(self.config.regions))
+            for idx, region in bar:
+                bar.set_postfix_str(region)
+                tiles = pd.read_parquet(
+                    ckpt_dir / f"{region}.parquet",
+                    columns=["region", "utm_x", "utm_y", "tc", "tr", "tn"],
+                )
                 with rasterio.open(self.paths.ae_rasters_dir / f"{region}.tif") as src:
                     crs = str(src.crs)
                 tr = pyproj.Transformer.from_crs(crs, MOLLWEIDE_CRS, always_xy=True)
@@ -107,20 +123,25 @@ class GHSLPipeline:
                 sub["pn"] = pn[ok].astype(np.float32)
                 frames.append(sub)
                 self.ctx.log(f"GHSL {region}: {int(ok.sum()):,}/{len(tiles):,} valid tiles", stage="ghsl")
-                self.ctx.update_progress(stage="ghsl", completed=idx, total=len(self.config.regions))
-
-        preds = pd.concat(frames, ignore_index=True)
-        return self._save_results(preds)
+                self.ctx.update_progress(stage="ghsl", completed=idx, total=len(self.config.regions), extra={"region": region})
+            bar.close()
+            preds = pd.concat(frames, ignore_index=True)
+            return self._save_results(preds)
 
     def evaluate_table(self, ghsl_tiles: pd.DataFrame) -> tuple[dict[str, Any], pd.DataFrame]:
         """Score an already-assembled GHSL DataFrame containing (region, tc, tr, tn, pr, pn)."""
-        keep_classes = set(self.evaluator.labels)
-        sub = ghsl_tiles[ghsl_tiles["tc"].isin(keep_classes) & ghsl_tiles["pr"].notna() & ghsl_tiles["pn"].notna()].copy()
-        return self._save_results(sub)
+        with self.ctx:
+            keep_classes = set(self.evaluator.labels)
+            sub = ghsl_tiles[
+                ghsl_tiles["tc"].isin(keep_classes) & ghsl_tiles["pr"].notna() & ghsl_tiles["pn"].notna()
+            ].copy()
+            return self._save_results(sub)
 
     def _save_results(self, preds: pd.DataFrame) -> tuple[dict[str, Any], pd.DataFrame]:
         pooled, per_city = self.evaluator.score_frame(preds)
-        preds.to_parquet(self.ctx.run_dir / "preds.parquet", index=False)
+        tmp_p = self.ctx.run_dir / "preds.tmp.parquet"
+        preds.to_parquet(tmp_p, index=False)
+        tmp_p.replace(self.ctx.run_dir / "preds.parquet")
         per_city.to_csv(self.ctx.run_dir / "per_city.csv", index=False)
         self.ctx.mark_done({"pooled": pooled, "per_city": per_city.to_dict(orient="records")})
         self.ctx.log(

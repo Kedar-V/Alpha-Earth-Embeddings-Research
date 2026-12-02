@@ -1,18 +1,20 @@
-"""Unified preprocessing pipeline shared by 2-way/3-way and footprint/tile modes."""
+"""Unified preprocessing pipeline shared by 2-way/3-way and footprint/tile modes with tqdm + submit-job observability."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import rasterio
+from tqdm.auto import tqdm
 
 from ae_landuse.config import AE_BANDS, PipelineConfig, US_REGIONS
 from ae_landuse.fetch.alphaearth import dequantize_aef
 from ae_landuse.preprocessing.empty_sampler import EmptyTileSampler
 from ae_landuse.preprocessing.labels import LabelBuilder
 from ae_landuse.preprocessing.rings import RingFeatureExtractor
-from ae_landuse.run_context import RunContext
+from ae_landuse.run_context import RunContext, utc_now
 from ae_landuse.s2.base import BaseS2Extractor
 from ae_landuse.s2.footprint import FootprintS2Extractor
 from ae_landuse.s2.tile import TileS2Extractor
@@ -33,7 +35,16 @@ class PreprocessingPipeline:
             else TileS2Extractor(self.paths.s2_mosaics_dir)
         )
         base_out = self.paths.outputs_dir / f"preprocess_{config.level}_{config.task}"
-        self.ctx = RunContext(base_dir=base_out, run_dir=run_dir)
+        self.ctx = RunContext(
+            base_dir=base_out,
+            run_dir=run_dir,
+            launch_meta={
+                "level": config.level,
+                "task": config.task,
+                "use_rings": config.use_rings,
+                "regions": ",".join(config.regions),
+            },
+        )
         self.ckpt_dir = self.ctx.run_dir / "checkpoints"
         self.ckpt_dir.mkdir(parents=True, exist_ok=True)
 
@@ -45,8 +56,23 @@ class PreprocessingPipeline:
 
     def run_region(self, region: str, region_idx: int = 0, force: bool = False) -> Path:
         ckpt = self.region_checkpoint(region)
+        started = utc_now()
+        t0 = time.time()
+
         if not force and ckpt.exists():
-            self.ctx.log(f"{region}: reusing checkpoint {ckpt.name}", stage="preprocess")
+            n_rows = len(pd.read_parquet(ckpt, columns=["region"]))
+            self.ctx.log(f"{region}: reusing checkpoint ({n_rows:,} rows)", stage="preprocess")
+            self.ctx.update_manifest(
+                region,
+                {
+                    "status": "skipped_cached",
+                    "rows": n_rows,
+                    "size_bytes": ckpt.stat().st_size,
+                    "seconds": 0.0,
+                    "started_at": started,
+                    "completed_at": utc_now(),
+                },
+            )
             return ckpt
 
         ovt_path = self.paths.overture_dir / f"{region}.parquet"
@@ -56,7 +82,9 @@ class PreprocessingPipeline:
         tiles = tiles[tiles["bal"]].reset_index(drop=True)
 
         if self.config.level == "footprint":
-            np.save(self.bid_raster_path(region), bid_raster)
+            tmp_bid = self.bid_raster_path(region).with_suffix(".tmp.npy")
+            np.save(tmp_bid, bid_raster)
+            tmp_bid.replace(self.bid_raster_path(region))
 
         if self.empty_sampler is not None:
             need_empty = int((tiles["tc"] == "res").sum())
@@ -95,25 +123,52 @@ class PreprocessingPipeline:
         tmp = ckpt.with_suffix(".tmp.parquet")
         out.to_parquet(tmp, index=False)
         tmp.replace(ckpt)
+
+        elapsed = round(time.time() - t0, 1)
+        self.ctx.update_manifest(
+            region,
+            {
+                "status": "done",
+                "rows": len(out),
+                "size_bytes": ckpt.stat().st_size,
+                "seconds": elapsed,
+                "started_at": started,
+                "completed_at": utc_now(),
+            },
+        )
         self.ctx.log(
-            f"{region}: saved {len(out):,} rows ({self.config.level}/{self.config.task}, rings={self.config.use_rings})",
+            f"{region}: saved {len(out):,} rows ({self.config.level}/{self.config.task}, rings={self.config.use_rings}) in {elapsed}s",
             stage="preprocess",
         )
         return ckpt
 
     def run(self, force: bool = False) -> Path:
-        """Run preprocessing across all configured regions and return the run directory."""
+        """Run preprocessing across all configured regions with tqdm tracking and resource monitoring."""
         summary: dict[str, int] = {}
-        try:
-            for idx, region in enumerate(self.config.regions):
-                ckpt = self.run_region(region, region_idx=idx, force=force)
-                summary[region] = len(pd.read_parquet(ckpt, columns=["region"]))
+        with self.ctx:
+            bar = tqdm(
+                enumerate(self.config.regions),
+                total=len(self.config.regions),
+                desc=f"Preprocess ({self.config.level}/{self.config.task})",
+                unit="region",
+                dynamic_ncols=True,
+            )
+            self.ctx.update_progress(stage="preprocess", completed=0, total=len(self.config.regions))
+            for idx, region in bar:
+                bar.set_postfix_str(region)
+                try:
+                    ckpt = self.run_region(region, region_idx=idx, force=force)
+                    summary[region] = len(pd.read_parquet(ckpt, columns=["region"]))
+                except Exception as exc:
+                    self.ctx.record_failure(region, exc, stage="preprocess")
+                    raise
                 self.ctx.update_progress(
                     stage="preprocess",
                     completed=idx + 1,
                     total=len(self.config.regions),
                     extra={"region": region, "level": self.config.level, "task": self.config.task},
                 )
+            bar.close()
             self.ctx.mark_done(
                 {
                     "level": self.config.level,
@@ -121,9 +176,7 @@ class PreprocessingPipeline:
                     "use_rings": self.config.use_rings,
                     "regions": summary,
                     "total_rows": sum(summary.values()),
+                    "manifest": str(self.ctx.run_dir / "manifest.csv"),
                 }
             )
             return self.ctx.run_dir
-        except Exception as exc:
-            self.ctx.mark_failed(exc)
-            raise

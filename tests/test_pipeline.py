@@ -116,3 +116,28 @@ def test_vit_fusion_forward_shapes():
     side = torch.randn(4, 394)
     out = net(grid, ae_mean, side)
     assert out.shape == (4, 2)
+
+
+def test_run_context_submit_job_artifacts(tmp_path):
+    from ae_landuse.run_context import RunContext
+
+    with RunContext(base_dir=tmp_path / "runs", launch_meta={"task": "2way"}, resource_interval_s=0.1) as ctx:
+        items = list(ctx.track(["a", "b", "c"], desc="test", stage="unit"))
+        assert items == ["a", "b", "c"]
+        ctx.update_manifest("a", {"status": "done", "rows": 10})
+        ctx.record_failure("x", RuntimeError("boom"), stage="unit", attempt=1)
+        ctx.mark_done({"total_rows": 10})
+
+    rd = ctx.run_dir
+    assert (rd / "DONE").exists()
+    assert not (rd / "RUNNING").exists()
+    assert (rd / "progress.json").exists()
+    assert (rd / "summary.json").exists()
+    assert (rd / "launch.txt").exists()
+    assert (rd / "environment.txt").exists()
+    assert (rd / "manifest.csv").exists()
+    assert (rd / "failures" / "failures.jsonl").exists()
+    health = ctx.health_report()
+    assert health["status"] == "completed"
+    assert health["completed"] == 3 and health["total"] == 3 and health["failed"] == 1
+
