@@ -83,8 +83,11 @@ class ViTTrainer:
     def _load_dataset(self) -> pd.DataFrame:
         ckpt_dir = self.preprocess_dir / "checkpoints"
         cols = ["region", "utm_x", "utm_y", "bidx", "tc", "tr", "tn", "bal", *AE_BANDS, *self.config.side_columns]
+        filters = [("bal", "==", True)]
+        if self.config.task == "2way":
+            filters.append(("tc", "in", ["res", "nres"]))
         parts = [
-            pd.read_parquet(ckpt_dir / f"{reg}.parquet", columns=cols, filters=[("bal", "==", True)])
+            pd.read_parquet(ckpt_dir / f"{reg}.parquet", columns=cols, filters=filters)
             for reg in self.config.regions
         ]
         return pd.concat(parts, ignore_index=True).drop(columns=["bal"])

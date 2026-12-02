@@ -109,10 +109,13 @@ class GHSLPipeline:
             self.ctx.update_progress(stage="ghsl", completed=0, total=len(self.config.regions))
             for idx, region in bar:
                 bar.set_postfix_str(region)
+                filters = [("bal", "==", True)]
+                if self.config.task == "2way":
+                    filters.append(("tc", "in", ["res", "nres"]))
                 tiles = pd.read_parquet(
                     ckpt_dir / f"{region}.parquet",
                     columns=["region", "utm_x", "utm_y", "tc", "tr", "tn", "bal"],
-                    filters=[("bal", "==", True)],
+                    filters=filters,
                 ).drop(columns=["bal"])
                 with rasterio.open(self.paths.ae_rasters_dir / f"{region}.tif") as src:
                     crs = str(src.crs)
