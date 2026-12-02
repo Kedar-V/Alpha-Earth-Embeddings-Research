@@ -32,6 +32,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_prep = sub.add_parser("preprocess", help="Run shared preprocessing pipeline (footprint|tile, 2way|3way)")
     p_prep.add_argument("--level", choices=["footprint", "tile"], required=True)
     p_prep.add_argument("--task", choices=["2way", "3way"], required=True)
+    p_prep.add_argument(
+        "--balance-strategy",
+        choices=["area_balance", "tile_balance"],
+        default="tile_balance",
+        help="Sampling balance strategy: area_balance (building-area first) or tile_balance (tile-level only)",
+    )
     p_prep.add_argument("--no-rings", action="store_true", help="Disable 384-dim AE ring features")
     p_prep.add_argument("--regions", default="")
     p_prep.add_argument("--run-dir", type=Path, default=None)
@@ -79,7 +85,14 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     if args.command == "preprocess":
-        cfg = PipelineConfig(level=args.level, task=args.task, regions=regions, use_rings=not args.no_rings, paths=paths)
+        cfg = PipelineConfig(
+            level=args.level,
+            task=args.task,
+            balance_strategy=args.balance_strategy,
+            regions=regions,
+            use_rings=not args.no_rings,
+            paths=paths,
+        )
         PreprocessingPipeline(cfg, run_dir=args.run_dir).run(force=args.force)
         return
 

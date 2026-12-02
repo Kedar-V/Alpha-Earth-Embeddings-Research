@@ -18,6 +18,7 @@ from ae_landuse.config import (
     EMPTY_SHARE_THRESHOLD,
     RES_LABELS,
 )
+from ae_landuse.preprocessing.sampler import BaseBalanceSampler, TileBalanceSampler
 
 
 def map_overture_class(raw_class: str | None) -> tuple[str | None, int | None]:
@@ -44,36 +45,11 @@ def classify_share_3way(
     return np.where((pr_a + pn_a) < threshold, "empty", np.where(pr_a >= pn_a, "res", "nres"))
 
 
-def balance_area_one_to_one(buildings: pd.DataFrame, seed: int = 42) -> pd.Series:
-    """Select 1:1 area-balanced residential vs non-residential buildings within a region."""
-    rng = np.random.default_rng(seed)
-    res_df = buildings[buildings["y_res"] == 1]
-    nres_df = buildings[buildings["y_res"] == 0]
-    res_area = float(res_df["area"].sum())
-    nres_area = float(nres_df["area"].sum())
-
-    kept = pd.Series(False, index=buildings.index)
-    if res_area == 0 or nres_area == 0:
-        return kept
-
-    if res_area >= nres_area:
-        major, minor, target = res_df, nres_df, nres_area
-    else:
-        major, minor, target = nres_df, res_df, res_area
-
-    kept.loc[minor.index] = True
-    order = rng.permutation(major.index.to_numpy())
-    cum = major.loc[order, "area"].cumsum().to_numpy()
-    cut = int(np.searchsorted(cum, target, side="left")) + 1
-    kept.loc[order[:cut]] = True
-    return kept
-
-
 class LabelBuilder:
     """Builds balanced 10m AE tiles and building-index rasters for one study region."""
 
-    def __init__(self, seed: int = 42) -> None:
-        self.seed = seed
+    def __init__(self, sampler: BaseBalanceSampler | None = None, seed: int = 42) -> None:
+        self.sampler = sampler or TileBalanceSampler(seed=seed)
 
     def build_region(
         self,
@@ -108,7 +84,7 @@ class LabelBuilder:
         in_box_labelled = ovt["centroid_in_box"].astype(bool) & ovt["y_res"].notna()
         buildings = ovt[in_box_labelled].copy().reset_index(drop=True)
         buildings["y_res"] = buildings["y_res"].astype(int)
-        buildings["kept"] = balance_area_one_to_one(buildings, seed=self.seed)
+        buildings["kept"] = self.sampler.select_buildings(buildings)
 
         kept_mask_ovt = ovt["id"].isin(set(buildings.loc[buildings["kept"], "id"]))
         kept_idx_map = dict(zip(buildings["id"], buildings.index))
@@ -159,7 +135,7 @@ class LabelBuilder:
             }
         )
         tiles = tiles[tiles["scope"]].drop(columns=["scope"]).reset_index(drop=True)
-        tiles["bal"] = self._balance_tiles(tiles, seed=self.seed)
+        tiles["bal"] = self.sampler.balance_tiles(tiles)
         return tiles, buildings, bid_raster
 
     @staticmethod
@@ -189,15 +165,3 @@ class LabelBuilder:
         areas = shapely.area(shapely.intersection(boxes[ci], fps[fi]))
         out[np.unique(ci[areas > 0])] = True
         return out
-
-    @staticmethod
-    def _balance_tiles(tiles: pd.DataFrame, seed: int = 42) -> np.ndarray:
-        rng = np.random.default_rng(seed)
-        res_idx = tiles.index[tiles["tc"] == "res"].to_numpy()
-        nres_idx = tiles.index[tiles["tc"] == "nres"].to_numpy()
-        n = min(len(res_idx), len(nres_idx))
-        bal = np.zeros(len(tiles), dtype=bool)
-        if n > 0:
-            bal[rng.choice(res_idx, size=n, replace=False)] = True
-            bal[rng.choice(nres_idx, size=n, replace=False)] = True
-        return bal

@@ -3,8 +3,18 @@ from ae_landuse.preprocessing.empty_sampler import EmptyTileSampler, compute_cel
 from ae_landuse.preprocessing.labels import LabelBuilder, classify_share_3way, map_overture_class
 from ae_landuse.preprocessing.pipeline import PreprocessingPipeline
 from ae_landuse.preprocessing.rings import RingFeatureExtractor, build_ring_kernel
+from ae_landuse.preprocessing.sampler import (
+    AreaBalanceSampler,
+    BaseBalanceSampler,
+    TileBalanceSampler,
+    make_balance_sampler,
+)
 
 __all__ = [
+    "AreaBalanceSampler",
+    "BaseBalanceSampler",
+    "TileBalanceSampler",
+    "make_balance_sampler",
     "LabelBuilder",
     "RingFeatureExtractor",
     "EmptyTileSampler",

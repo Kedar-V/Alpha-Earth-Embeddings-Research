@@ -14,6 +14,7 @@ from ae_landuse.fetch.alphaearth import dequantize_aef
 from ae_landuse.preprocessing.empty_sampler import EmptyTileSampler
 from ae_landuse.preprocessing.labels import LabelBuilder
 from ae_landuse.preprocessing.rings import RingFeatureExtractor
+from ae_landuse.preprocessing.sampler import make_balance_sampler
 from ae_landuse.run_context import RunContext, utc_now
 from ae_landuse.s2.base import BaseS2Extractor
 from ae_landuse.s2.footprint import FootprintS2Extractor
@@ -26,7 +27,8 @@ class PreprocessingPipeline:
     def __init__(self, config: PipelineConfig, run_dir: Path | None = None) -> None:
         self.config = config
         self.paths = config.paths.resolved()
-        self.label_builder = LabelBuilder(seed=config.seed)
+        self.sampler = make_balance_sampler(config.balance_strategy, seed=config.seed)
+        self.label_builder = LabelBuilder(sampler=self.sampler, seed=config.seed)
         self.ring_extractor = RingFeatureExtractor() if config.use_rings else None
         self.empty_sampler = EmptyTileSampler(seed=config.seed) if config.task == "3way" else None
         self.s2_extractor: BaseS2Extractor = (
@@ -34,13 +36,14 @@ class PreprocessingPipeline:
             if config.level == "footprint"
             else TileS2Extractor(self.paths.s2_mosaics_dir)
         )
-        base_out = self.paths.outputs_dir / f"preprocess_{config.level}_{config.task}"
+        base_out = self.paths.outputs_dir / f"preprocess_{config.level}_{config.task}_{config.balance_strategy}"
         self.ctx = RunContext(
             base_dir=base_out,
             run_dir=run_dir,
             launch_meta={
                 "level": config.level,
                 "task": config.task,
+                "balance_strategy": config.balance_strategy,
                 "use_rings": config.use_rings,
                 "regions": ",".join(config.regions),
             },
@@ -173,6 +176,7 @@ class PreprocessingPipeline:
                 {
                     "level": self.config.level,
                     "task": self.config.task,
+                    "balance_strategy": self.config.balance_strategy,
                     "use_rings": self.config.use_rings,
                     "regions": summary,
                     "total_rows": sum(summary.values()),

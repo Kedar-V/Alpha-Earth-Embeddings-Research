@@ -194,6 +194,12 @@ def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="End-to-end orchestrator for ae_landuse")
     ap.add_argument("--level", choices=["footprint", "tile"], required=True)
     ap.add_argument("--task", choices=["2way", "3way"], required=True)
+    ap.add_argument(
+        "--balance-strategy",
+        choices=["area_balance", "tile_balance"],
+        default="tile_balance",
+        help="Sampling balance strategy: area_balance (building-area first) or tile_balance (tile-level only)",
+    )
     ap.add_argument("--no-rings", action="store_true", help="Disable 384-dim AE ring features")
     ap.add_argument("--regions", default="", help="Comma-separated regions (default: all 10 US regions)")
     ap.add_argument("--fetch", action="store_true", help="Run data fetchers before preprocessing")
@@ -210,7 +216,14 @@ def main() -> None:
     args = parse_args()
     regions = tuple(r.strip() for r in args.regions.split(",") if r.strip()) if args.regions else tuple(sorted(US_REGIONS))
     paths = PathsConfig().resolved()
-    cfg = PipelineConfig(level=args.level, task=args.task, regions=regions, use_rings=not args.no_rings, paths=paths)
+    cfg = PipelineConfig(
+        level=args.level,
+        task=args.task,
+        balance_strategy=args.balance_strategy,
+        regions=regions,
+        use_rings=not args.no_rings,
+        paths=paths,
+    )
     tcfg = TrainConfig(epochs=args.epochs, batch_size=args.batch_size)
     devices = [d.strip() for d in args.devices.split(",") if d.strip()] if args.devices else None
 

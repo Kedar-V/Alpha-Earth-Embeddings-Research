@@ -9,8 +9,13 @@ import torch
 from ae_landuse.config import AE_BANDS, PipelineConfig, RING_COLS, S2_FOOTPRINT_COLS, S2_TILE_COLS
 from ae_landuse.fetch.alphaearth import dequantize_aef
 from ae_landuse.ghsl.pipeline import raw_to_soft
-from ae_landuse.preprocessing.labels import balance_area_one_to_one, classify_share_3way, map_overture_class
+from ae_landuse.preprocessing.labels import classify_share_3way, map_overture_class
 from ae_landuse.preprocessing.rings import RingFeatureExtractor, build_ring_kernel
+from ae_landuse.preprocessing.sampler import (
+    AreaBalanceSampler,
+    TileBalanceSampler,
+    make_balance_sampler,
+)
 from ae_landuse.s2.footprint import features_from_chip
 from ae_landuse.s2.tile import TileS2Extractor
 from ae_landuse.training.metrics import Evaluator
@@ -39,11 +44,32 @@ def test_overture_class_mapping():
     assert map_overture_class("unknown_foo") == (None, None)
 
 
-def test_area_balance_one_to_one():
+def test_area_balance_sampler():
     df = pd.DataFrame({"y_res": [1, 1, 1, 1, 0, 0], "area": [100.0, 100.0, 100.0, 100.0, 150.0, 50.0]})
-    kept = balance_area_one_to_one(df, seed=42)
+    sampler = make_balance_sampler("area_balance", seed=42)
+    assert isinstance(sampler, AreaBalanceSampler)
+    kept = sampler.select_buildings(df)
     assert kept.loc[df["y_res"] == 0].all()
     assert df.loc[kept & (df["y_res"] == 1), "area"].sum() >= 200.0
+
+
+def test_tile_balance_sampler():
+    df = pd.DataFrame({"y_res": [1, 1, 1, 1, 0, 0], "area": [100.0, 100.0, 100.0, 100.0, 150.0, 50.0]})
+    sampler = make_balance_sampler("tile_balance", seed=42)
+    assert isinstance(sampler, TileBalanceSampler)
+    kept = sampler.select_buildings(df)
+    assert kept.all()
+
+    tiles = pd.DataFrame({"tc": ["res"] * 10 + ["nres"] * 4})
+    bal = sampler.balance_tiles(tiles)
+    assert bal.sum() == 8
+    assert (tiles.loc[bal, "tc"] == "res").sum() == 4
+    assert (tiles.loc[bal, "tc"] == "nres").sum() == 4
+
+
+def test_config_rejects_invalid_balance_strategy():
+    with pytest.raises(ValueError, match="balance_strategy"):
+        PipelineConfig(level="tile", task="2way", balance_strategy="invalid")  # type: ignore[arg-type]
 
 
 def test_dequantize_aef_bounds():

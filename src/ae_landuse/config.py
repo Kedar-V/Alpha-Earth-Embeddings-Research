@@ -7,6 +7,7 @@ from typing import Literal
 
 Level = Literal["footprint", "tile"]
 Task = Literal["2way", "3way"]
+BalanceStrategy = Literal["area_balance", "tile_balance"]
 
 # ---------------------------------------------------------------------------
 # Study regions (WGS84 lon_min, lat_min, lon_max, lat_max) — SF uses wide_c
@@ -156,6 +157,7 @@ class PipelineConfig:
 
     level: Level = "tile"
     task: Task = "2way"
+    balance_strategy: BalanceStrategy = "tile_balance"
     regions: tuple[str, ...] = field(default_factory=lambda: tuple(sorted(US_REGIONS)))
     use_rings: bool = True
     seed: int = 42
@@ -166,6 +168,10 @@ class PipelineConfig:
             raise ValueError(f"level must be 'footprint' or 'tile', got {self.level!r}")
         if self.task not in ("2way", "3way"):
             raise ValueError(f"task must be '2way' or '3way', got {self.task!r}")
+        if self.balance_strategy not in ("area_balance", "tile_balance"):
+            raise ValueError(
+                f"balance_strategy must be 'area_balance' or 'tile_balance', got {self.balance_strategy!r}"
+            )
         if self.level == "footprint" and self.task == "3way":
             raise ValueError(
                 "Invalid config: level='footprint' with task='3way' is disallowed because "
