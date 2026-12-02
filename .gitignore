@@ -35,7 +35,6 @@ ee-credentials.json
 
 # Local non-repo folders & media
 presentation/
-refusal-xmodal/
 meeting_audios/
 avoid-ai-writing/
 *.deb
