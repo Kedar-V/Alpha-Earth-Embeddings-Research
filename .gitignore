@@ -4,68 +4,53 @@ venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
+.pytest_cache/
 .ipynb_checkpoints/
 
-# Data / outputs (regenerate from notebooks)
+# Data & outputs
+data/
+datasets/
 outputs/
 *.parquet
 *.geojson
 *.gpkg
+*.npy
+*.joblib
 
-# Env / secrets
+# Env & secrets
 .env
 .env.*
 !.env.example
-!**/.env.example
 *.json.key
 ee-credentials.json
 
-# Local PostgreSQL / PostGIS runtime (Docker volume or micromamba)
-.tools/mamba/
-.tools/postgis/
-.tools/micromamba
+# Local runtime & tools
+.tools/
 **/pgdata/
 **/*.dump
 **/*.sql.gz
-week4/international_geo_generalization/db/.env
-week4/international_geo_generalization/db/.runtime
-week4/international_geo_generalization/db/schema.sql.runtime.txt
-week4/international_geo_generalization/runs/
-week4/international_geo_generalization/outputs/
+**/*.pid
+**/logs/**/*.log
+**/logs/**/*.pid
 
-# Large local artifacts (regenerate)
-.tools/
-data/
-datasets/
+# Local non-repo folders & media
+presentation/
+refusal-xmodal/
 meeting_audios/
-*.npy
-*.joblib
-week4/international_geo_generalization/viz/**/chips/
-week4/international_geo_generalization/viz/**/runs/
-week5/runs/
-cnn_vs_ghsl_macro_f1.png
-output.png
+avoid-ai-writing/
+week4/
+week5/
+*.deb
+*.m4a
+*.wav
 
 # OS / IDE / agent caches
 .DS_Store
 .idea/
 .vscode/
 .agents/
+.claude/
 .codex/
 .slides/
-
-# Runtime logs / pids
-**/*.pid
-**/logs/**/*.log
-**/logs/**/*.pid
-week4/international_geo_generalization/logs_dash_tmp.txt
-week4/international_geo_generalization/viz/usa_embedding_globe/logs/
-
-# Local packages / recordings / agent caches
-*.deb
-*.m4a
-*.wav
-.claude/
 .superpowers/
-avoid-ai-writing/
 .cursor/skills/avoid-ai-writing/
