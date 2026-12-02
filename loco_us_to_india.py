@@ -134,7 +134,7 @@ def _train_us_full(
             if not torch.isfinite(loss):
                 raise RuntimeError(f"Non-finite loss in US train epoch {ep + 1}: {loss.item()}")
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(net.parameters(), tcfg.grad_clip)
+            torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             opt.step()
             tot_loss += float(loss.item())
             nb += 1
