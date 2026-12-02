@@ -1,7 +1,9 @@
 """Unified preprocessing pipeline shared by 2-way/3-way and footprint/tile modes with tqdm + submit-job observability."""
 from __future__ import annotations
 
+import os
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 import numpy as np
@@ -57,25 +59,26 @@ class PreprocessingPipeline:
     def bid_raster_path(self, region: str) -> Path:
         return self.ckpt_dir / f"{region}_bid.npy"
 
-    def run_region(self, region: str, region_idx: int = 0, force: bool = False) -> Path:
+    def run_region(self, region: str, region_idx: int = 0, force: bool = False, emit_ctx: bool = True) -> Path:
         ckpt = self.region_checkpoint(region)
         started = utc_now()
         t0 = time.time()
 
         if not force and ckpt.exists():
             n_rows = len(pd.read_parquet(ckpt, columns=["region"]))
-            self.ctx.log(f"{region}: reusing checkpoint ({n_rows:,} rows)", stage="preprocess")
-            self.ctx.update_manifest(
-                region,
-                {
-                    "status": "skipped_cached",
-                    "rows": n_rows,
-                    "size_bytes": ckpt.stat().st_size,
-                    "seconds": 0.0,
-                    "started_at": started,
-                    "completed_at": utc_now(),
-                },
-            )
+            if emit_ctx:
+                self.ctx.log(f"{region}: reusing checkpoint ({n_rows:,} rows)", stage="preprocess")
+                self.ctx.update_manifest(
+                    region,
+                    {
+                        "status": "skipped_cached",
+                        "rows": n_rows,
+                        "size_bytes": ckpt.stat().st_size,
+                        "seconds": 0.0,
+                        "started_at": started,
+                        "completed_at": utc_now(),
+                    },
+                )
             return ckpt
 
         ovt_path = self.paths.overture_dir / f"{region}.parquet"
@@ -128,49 +131,92 @@ class PreprocessingPipeline:
         tmp.replace(ckpt)
 
         elapsed = round(time.time() - t0, 1)
-        self.ctx.update_manifest(
-            region,
-            {
-                "status": "done",
-                "rows": len(out),
-                "size_bytes": ckpt.stat().st_size,
-                "seconds": elapsed,
-                "started_at": started,
-                "completed_at": utc_now(),
-            },
-        )
-        self.ctx.log(
-            f"{region}: saved {len(out):,} rows ({self.config.level}/{self.config.task}, rings={self.config.use_rings}) in {elapsed}s",
-            stage="preprocess",
-        )
+        if emit_ctx:
+            self.ctx.update_manifest(
+                region,
+                {
+                    "status": "done",
+                    "rows": len(out),
+                    "size_bytes": ckpt.stat().st_size,
+                    "seconds": elapsed,
+                    "started_at": started,
+                    "completed_at": utc_now(),
+                },
+            )
+            self.ctx.log(
+                f"{region}: saved {len(out):,} rows ({self.config.level}/{self.config.task}, rings={self.config.use_rings}) in {elapsed}s",
+                stage="preprocess",
+            )
         return ckpt
 
-    def run(self, force: bool = False) -> Path:
+    def run(self, force: bool = False, workers: int | None = None) -> Path:
         """Run preprocessing across all configured regions with tqdm tracking and resource monitoring."""
+        n_regions = len(self.config.regions)
+        max_workers = workers if workers is not None else min(4, n_regions, os.cpu_count() or 1)
         summary: dict[str, int] = {}
         with self.ctx:
             bar = tqdm(
-                enumerate(self.config.regions),
-                total=len(self.config.regions),
-                desc=f"Preprocess ({self.config.level}/{self.config.task})",
+                total=n_regions,
+                desc=f"Preprocess ({self.config.level}/{self.config.task}/{self.config.balance_strategy})",
                 unit="region",
                 dynamic_ncols=True,
             )
-            self.ctx.update_progress(stage="preprocess", completed=0, total=len(self.config.regions))
-            for idx, region in bar:
-                bar.set_postfix_str(region)
-                try:
-                    ckpt = self.run_region(region, region_idx=idx, force=force)
-                    summary[region] = len(pd.read_parquet(ckpt, columns=["region"]))
-                except Exception as exc:
-                    self.ctx.record_failure(region, exc, stage="preprocess")
-                    raise
-                self.ctx.update_progress(
-                    stage="preprocess",
-                    completed=idx + 1,
-                    total=len(self.config.regions),
-                    extra={"region": region, "level": self.config.level, "task": self.config.task},
-                )
+            self.ctx.update_progress(stage="preprocess", completed=0, total=n_regions)
+            if max_workers <= 1:
+                for idx, region in enumerate(self.config.regions):
+                    bar.set_postfix_str(region)
+                    try:
+                        ckpt = self.run_region(region, region_idx=idx, force=force)
+                        summary[region] = len(pd.read_parquet(ckpt, columns=["region"]))
+                    except Exception as exc:
+                        self.ctx.record_failure(region, exc, stage="preprocess")
+                        raise
+                    bar.update(1)
+                    self.ctx.update_progress(
+                        stage="preprocess",
+                        completed=idx + 1,
+                        total=n_regions,
+                        extra={"region": region, "level": self.config.level, "task": self.config.task},
+                    )
+            else:
+                self.ctx.log(f"Running {n_regions} regions in parallel with {max_workers} CPU workers", stage="preprocess")
+                done_count = 0
+                with ProcessPoolExecutor(max_workers=max_workers) as pool:
+                    fut_map = {
+                        pool.submit(_run_region_worker, self.config, self.ctx.run_dir, region, idx, force): region
+                        for idx, region in enumerate(self.config.regions)
+                    }
+                    for fut in as_completed(fut_map):
+                        region = fut_map[fut]
+                        try:
+                            ckpt, n_rows, elapsed, status = fut.result()
+                            summary[region] = n_rows
+                            self.ctx.update_manifest(
+                                region,
+                                {
+                                    "status": status,
+                                    "rows": n_rows,
+                                    "size_bytes": ckpt.stat().st_size,
+                                    "seconds": elapsed,
+                                    "completed_at": utc_now(),
+                                },
+                            )
+                            self.ctx.log(
+                                f"{region}: {status} ({n_rows:,} rows, {elapsed}s)",
+                                stage="preprocess",
+                            )
+                        except Exception as exc:
+                            self.ctx.record_failure(region, exc, stage="preprocess")
+                            raise
+                        done_count += 1
+                        bar.set_postfix_str(region)
+                        bar.update(1)
+                        self.ctx.update_progress(
+                            stage="preprocess",
+                            completed=done_count,
+                            total=n_regions,
+                            extra={"region": region, "level": self.config.level, "task": self.config.task},
+                        )
             bar.close()
             self.ctx.mark_done(
                 {
@@ -184,3 +230,22 @@ class PreprocessingPipeline:
                 }
             )
             return self.ctx.run_dir
+
+
+def _run_region_worker(
+    config: PipelineConfig,
+    run_dir: Path,
+    region: str,
+    region_idx: int,
+    force: bool,
+) -> tuple[Path, int, float, str]:
+    """Isolated worker for parallel per-region preprocessing."""
+    t0 = time.time()
+    pipe = PreprocessingPipeline(config, run_dir=run_dir)
+    ckpt = pipe.region_checkpoint(region)
+    if not force and ckpt.exists():
+        n_rows = len(pd.read_parquet(ckpt, columns=["region"]))
+        return ckpt, n_rows, 0.0, "skipped_cached"
+    ckpt = pipe.run_region(region, region_idx=region_idx, force=force, emit_ctx=False)
+    n_rows = len(pd.read_parquet(ckpt, columns=["region"]))
+    return ckpt, n_rows, round(time.time() - t0, 1), "done"
