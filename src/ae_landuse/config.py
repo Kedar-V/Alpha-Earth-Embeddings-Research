@@ -129,24 +129,30 @@ class PathsConfig:
     """Resolved filesystem paths rooted at the repository directory."""
 
     root: Path = field(default_factory=lambda: Path(__file__).resolve().parents[2])
+    data_root: Path | None = None
     overture_dir: Path | None = None
     ae_rasters_dir: Path | None = None
     ae_index_path: Path | None = None
     s2_mosaics_dir: Path | None = None
     ghsl_built_s_dir: Path | None = None
     ghsl_nres_dir: Path | None = None
+    ghsl_smod_path: Path | None = None
     outputs_dir: Path | None = None
 
     def resolved(self) -> "PathsConfig":
         r = Path(self.root).resolve()
+        d = Path(self.data_root).resolve() if self.data_root is not None else (r / "pipeline_data")
+        raw = d / "raw"
         return PathsConfig(
             root=r,
-            overture_dir=self.overture_dir or (r / "datasets" / "overture_all_buildings"),
-            ae_rasters_dir=self.ae_rasters_dir or (r / "datasets" / "aef_box_rasters"),
-            ae_index_path=self.ae_index_path or (r / "datasets" / "building_bbox_grid" / "_cache" / "aef_index_2024_us.parquet"),
-            s2_mosaics_dir=self.s2_mosaics_dir or (r / "datasets" / "s2_mosaics"),
-            ghsl_built_s_dir=self.ghsl_built_s_dir or (r / "data" / "ghsl" / "built_s_tiles"),
-            ghsl_nres_dir=self.ghsl_nres_dir or (r / "data" / "ghsl" / "built_s_nres_tiles"),
+            data_root=d,
+            overture_dir=self.overture_dir or (raw / "overture"),
+            ae_rasters_dir=self.ae_rasters_dir or (raw / "alphaearth" / "rasters"),
+            ae_index_path=self.ae_index_path or (raw / "alphaearth" / "aef_index_2024_us.parquet"),
+            s2_mosaics_dir=self.s2_mosaics_dir or (raw / "sentinel2"),
+            ghsl_built_s_dir=self.ghsl_built_s_dir or (raw / "ghsl" / "built_s_tiles"),
+            ghsl_nres_dir=self.ghsl_nres_dir or (raw / "ghsl" / "built_s_nres_tiles"),
+            ghsl_smod_path=self.ghsl_smod_path or (raw / "ghsl" / "smod" / "GHS_SMOD_E2025_GLOBE_R2023A_54009_1000_V2_0.tif"),
             outputs_dir=self.outputs_dir or (r / "outputs" / "clean_pipeline"),
         )
 
@@ -178,9 +184,8 @@ class PipelineConfig:
                 "empty tiles have no building polygon mask (would leak the empty class). "
                 "Use level='tile' for 3way, or task='2way' for footprint."
             )
-        unknown = [r for r in self.regions if r not in US_REGIONS]
-        if unknown:
-            raise ValueError(f"Unknown region(s): {unknown}")
+        if not self.regions:
+            raise ValueError("regions must be a non-empty tuple of region names")
 
     @property
     def s2_columns(self) -> tuple[str, ...]:

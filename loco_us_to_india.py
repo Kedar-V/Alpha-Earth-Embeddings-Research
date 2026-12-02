@@ -283,6 +283,12 @@ def _plot_smod(smod_df: pd.DataFrame, out_png: Path) -> None:
 
 
 def main() -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--reuse-ckpt", type=Path, default=None, help="Reuse an already-trained US full model checkpoint")
+    args = ap.parse_args()
+
     us_prep_dir = Path("outputs/clean_pipeline/preprocess_tile_3way_tile_balance/latest").resolve()
     us_cfg = PipelineConfig(
         level="tile",
@@ -299,14 +305,18 @@ def main() -> None:
         launch_meta={"direction": "USA->IND", "level": "tile", "task": "2way", "balance_strategy": "tile_balance"},
     )
     with ctx:
-        ckpt_path = ctx.run_dir / "us_full_model.pt"
-        ctx.log("Launching parallel Stage 1: India tile_balance preprocessing (4 CPUs) + US full ViT training (cuda:0)", stage="loco")
-        # Run India preprocessing (4 CPU workers) concurrently while GPU0 trains on all 10 US cities
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            ind_fut = pool.submit(_preprocess_india, None)
-            train_info = _train_us_full(us_prep_dir, us_cfg, tcfg, ckpt_path, device_str="cuda:0")
-            ctx.log(f"US full training done ({train_info['train_n']:,} tiles). Waiting for India preprocessing...", stage="loco")
-            ind_prep_dir = ind_fut.result()
+        ckpt_path = args.reuse_ckpt.resolve() if args.reuse_ckpt else (ctx.run_dir / "us_full_model.pt")
+        if args.reuse_ckpt and ckpt_path.exists():
+            ctx.log(f"Reusing trained US model checkpoint -> {ckpt_path}", stage="loco")
+            train_info = {"train_n": int(torch.load(ckpt_path, map_location="cpu", weights_only=False)["train_n"])}
+            ind_prep_dir = _preprocess_india(None)
+        else:
+            ctx.log("Launching parallel Stage 1: India tile_balance preprocessing (4 CPUs) + US full ViT training (cuda:0)", stage="loco")
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                ind_fut = pool.submit(_preprocess_india, None)
+                train_info = _train_us_full(us_prep_dir, us_cfg, tcfg, ckpt_path, device_str="cuda:0")
+                ctx.log(f"US full training done ({train_info['train_n']:,} tiles). Waiting for India preprocessing...", stage="loco")
+                ind_prep_dir = ind_fut.result()
         ctx.log(f"India preprocessing complete -> {ind_prep_dir}", stage="loco")
 
         # Stage 2: Zero-shot India ViT evaluation + SMOD tagging
