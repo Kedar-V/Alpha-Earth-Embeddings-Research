@@ -111,8 +111,9 @@ class GHSLPipeline:
                 bar.set_postfix_str(region)
                 tiles = pd.read_parquet(
                     ckpt_dir / f"{region}.parquet",
-                    columns=["region", "utm_x", "utm_y", "tc", "tr", "tn"],
-                )
+                    columns=["region", "utm_x", "utm_y", "tc", "tr", "tn", "bal"],
+                    filters=[("bal", "==", True)],
+                ).drop(columns=["bal"])
                 with rasterio.open(self.paths.ae_rasters_dir / f"{region}.tif") as src:
                     crs = str(src.crs)
                 tr = pyproj.Transformer.from_crs(crs, MOLLWEIDE_CRS, always_xy=True)

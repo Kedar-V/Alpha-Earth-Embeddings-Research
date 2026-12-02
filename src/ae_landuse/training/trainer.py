@@ -337,7 +337,25 @@ class ViTTrainer:
                     for i, (dev, shard) in enumerate(zip(devices, shards))
                     if shard
                 ]
+                bar = tqdm(
+                    total=len(all_folds),
+                    desc=f"ViT+S2 LORO ({self.config.level}/{self.config.task}, {len(devices)} GPUs)",
+                    unit="fold",
+                    dynamic_ncols=True,
+                )
+                done_prev = 0
+                while not all(f.done() for f in futures):
+                    done_now = sum(1 for idx, reg in enumerate(self.config.regions) if (self.folds_dir / f"{idx:02d}_{reg}" / "DONE").exists())
+                    if done_now > done_prev:
+                        bar.update(done_now - done_prev)
+                        done_prev = done_now
+                    self.ctx.update_progress(stage="train", completed=done_now, total=len(all_folds))
+                    time.sleep(5.0)
                 for fut in futures:
                     fut.result()
+                done_now = sum(1 for idx, reg in enumerate(self.config.regions) if (self.folds_dir / f"{idx:02d}_{reg}" / "DONE").exists())
+                if done_now > done_prev:
+                    bar.update(done_now - done_prev)
+                bar.close()
 
         return self.aggregate()
