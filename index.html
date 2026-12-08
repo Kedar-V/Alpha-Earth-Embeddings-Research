@@ -1,0 +1,1184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Land-use pipeline</title>
+<meta name="description" content="AlphaEarth + Sentinel-2 land-use pipeline: data, features, models and results, with GHSL, AlphaEarth and OlmoEarth compared.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600&amp;display=swap">
+<style>
+body{margin:0}
+.cd{position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;text-align:center;padding:10px 12px;background:#ffffff;border:1px solid #D3CFC3;border-radius:12px;cursor:pointer;font-family:Inter,system-ui,sans-serif;color:#1B2230;appearance:none;box-shadow:0 1px 2px rgba(27,34,48,.07),0 6px 16px rgba(27,34,48,.06)}
+.cd:hover{border-color:#1B2230}
+.cd:focus-visible{outline:2px solid #2F55B8;outline-offset:2px}
+.kk{display:block;font-size:11px;line-height:14px;letter-spacing:.06em;text-transform:uppercase;font-weight:600}
+.tt{display:block;font-size:15px;line-height:19px;font-weight:600;font-family:'Space Grotesk',Inter,sans-serif}
+.ss{display:block;font-size:12px;line-height:16px;color:#5A6270}
+.gl{position:absolute;left:64px;top:20px;width:160px;font-size:12px;line-height:16px;letter-spacing:.08em;text-transform:uppercase;font-weight:600;font-family:Inter,system-ui,sans-serif}
+.tg{position:absolute;left:64px;top:60px;height:32px;padding:0 12px;font:inherit;font-family:Inter,system-ui,sans-serif;font-size:12px;font-weight:600;background:#ffffff;border-radius:8px;cursor:pointer}
+.tg:focus-visible{outline:2px solid #2F55B8;outline-offset:2px}
+.bd{position:absolute;left:40px;width:1386px;box-sizing:border-box;border-radius:18px;transition:height .2s}
+.top{position:absolute;top:52px;height:44px;padding:0 16px;font-family:Inter,system-ui,sans-serif;font-size:13px;font-weight:600;color:#1B2230;background:#ffffff;border:1px solid #D3CFC3;border-radius:10px;cursor:pointer;box-shadow:0 1px 2px rgba(27,34,48,.07)}
+.bl{position:relative;padding-left:18px;overflow-wrap:anywhere;font-size:15px;line-height:23px;color:#1B2230;margin-top:10px}
+.bl::before{content:"";position:absolute;left:3px;top:9px;width:5px;height:5px;background:#8A92A1;border-radius:1px}
+</style>
+<style>
+html,body{margin:0;background:#F3F1EA}
+#zoombar{position:fixed;right:16px;bottom:16px;z-index:10;display:flex;gap:6px;align-items:center;padding:6px;background:#ffffff;border:1px solid #D3CFC3;border-radius:12px;box-shadow:0 4px 14px rgba(27,34,48,.14);font-family:Inter,system-ui,sans-serif}
+#zoombar button{min-width:36px;height:32px;padding:0 10px;font:inherit;font-size:14px;font-weight:600;color:#1B2230;background:#F3F1EA;border:1px solid #D3CFC3;border-radius:8px;cursor:pointer}
+#zoombar button:hover{border-color:#1B2230}
+#zoombar span{min-width:48px;text-align:center;font-size:13px;color:#5A6270;font-variant-numeric:tabular-nums}
+#board{width:3020px}
+</style>
+</head>
+<body>
+<div id="board"></div>
+<div id="zoombar" role="toolbar" aria-label="Zoom">
+<button type="button" id="zout" aria-label="Zoom out">&minus;</button>
+<span id="zval">100%</span>
+<button type="button" id="zin" aria-label="Zoom in">+</button>
+<button type="button" id="zfit">Fit width</button>
+</div>
+<template id="dc-tpl">
+<div style="position: relative; width: 3020px; height: 3110px; background-color: #F3F1EA; background-image: radial-gradient(rgba(27,34,48,0.10) 1px, transparent 1px); background-size: 22px 22px; font-family: Inter, system-ui, sans-serif; color: #1B2230">
+
+<!-- header -->
+<div style="position: absolute; left: 64px; top: 56px; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 28px; line-height: 34px; font-weight: 600; color: #1B2230">AlphaEarth + Sentinel-2 land-use pipeline</div>
+<div style="position: absolute; left: 64px; top: 94px; width: 1090px; font-size: 14px; line-height: 20px; color: #5A6270">US metros · tile level and building level · 2-way and 3-way · leave one region out within the US, leave one country out to India and Africa, scored with and without fine-tuning on the target. Click a block, or use the arrow keys: up and down move between sections, left and right between blocks, Esc closes.</div>
+<button class="top" onClick="{{ colAll }}" style="left: 1166px; width: 128px">Collapse all</button>
+<button class="top" onClick="{{ expAll }}" style="left: 1302px; width: 124px">Expand all</button>
+
+<!-- layer bands -->
+<div class="bd" style="top: {{y.s1}}px; height: {{bh.s1}}px; background: #E3EFEC; border: 1px solid rgba(11,107,102,0.28)"></div>
+<div class="bd" style="top: {{y.s2}}px; height: {{bh.s2}}px; background: #E5EAF7; border: 1px solid rgba(47,85,184,0.28)"></div>
+<div class="bd" style="top: {{y.s3}}px; height: {{bh.s3}}px; background: #EDE7F5; border: 1px solid rgba(106,63,160,0.28)"></div>
+<div class="bd" style="top: {{y.s4}}px; height: {{bh.s4}}px; background: #E3EFE7; border: 1px solid rgba(31,111,67,0.28)"></div>
+<div class="bd" style="top: {{y.s5}}px; height: {{bh.s5}}px; background: #F6E6EA; border: 1px solid rgba(176,58,91,0.28)"></div>
+<div class="bd" style="top: {{y.s6}}px; height: {{bh.s6}}px; background: #E5EAF7; border: 1px solid rgba(47,85,184,0.28)"></div>
+<div class="bd" style="top: {{y.s7}}px; height: {{bh.s7}}px; background: #EDE7F5; border: 1px solid rgba(106,63,160,0.28)"></div>
+<div class="bd" style="top: {{y.s8}}px; height: {{bh.s8}}px; background: #F9E8DE; border: 1px solid rgba(191,74,26,0.30)"></div>
+<div class="bd" style="top: {{y.s9}}px; height: {{bh.s9}}px; background: #E3EFEC; border: 1px solid rgba(11,107,102,0.28)"></div>
+<div class="bd" style="top: {{y.s10}}px; height: {{bh.s10}}px; background: #ECEAE4; border: 1px solid rgba(27,34,48,0.22)"></div>
+
+<!-- footprint lane (layers 3 to 7) -->
+<div style="position: absolute; left: 942px; top: {{lane.top}}px; width: 224px; height: {{lane.h}}px; box-sizing: border-box; border: 1.5px dashed rgba(154,91,19,0.5); border-radius: 16px; background: rgba(154,91,19,0.05); pointer-events: none"></div>
+
+<!-- long arrows (behind cards) -->
+<svg role="img" aria-label="Paths into evaluation: the fine-tuned model (solid), the zero-shot US model that skips fine-tuning (dashed) and leave-one-region-out, which has no fine-tuning" width="1490" height="3110" viewBox="0 0 1490 3110" preserveAspectRatio="none" style="position: absolute; left: 0px; top: 0px; width: 1490px; height: 3110px; overflow: visible; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; pointer-events: none"><defs><marker id="dc-arrow-head-filled-52" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#BF4A1A" stroke="none" style="stroke: none; fill: #BF4A1A"></path></marker><marker id="dc-arrow-head-filled-53" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6A3FA0" stroke="none" style="stroke: none; fill: #6A3FA0"></path></marker><marker id="dc-arrow-head-filled-54" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385"></path></marker></defs><path d="{{xa.ft}}" stroke="#BF4A1A" stroke-width="3" marker-end="url(#dc-arrow-head-filled-52)"></path><path d="{{xa.zs}}" stroke="#6A3FA0" stroke-width="2.5" stroke-dasharray="7 6" marker-end="url(#dc-arrow-head-filled-53)"></path><path d="{{xa.loro}}" stroke="#6B7385" marker-end="url(#dc-arrow-head-filled-54)"></path></svg>
+<svg role="img" aria-label="From the Sentinel-2 mosaic down to the layer that builds S2 features" width="8" height="{{la.n4}}" viewBox="0 0 8 {{la.n4}}" preserveAspectRatio="none" style="position: absolute; left: 810px; top: {{la.t4}}px; width: 8px; height: {{la.n4}}px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-4" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 {{la.e4}}" marker-end="url(#dc-arrow-head-filled-4)"></path></svg>
+<svg role="img" aria-label="From the GHSL overlay down to the evaluation layer, a reference path that never feeds the model" width="8" height="{{la.n23}}" viewBox="0 0 8 {{la.n23}}" preserveAspectRatio="none" style="position: absolute; left: 1290px; top: {{la.t23}}px; width: 8px; height: {{la.n23}}px; overflow: visible; fill: none; stroke: #0B6B66; stroke-width: 2; stroke-dasharray: 6 6; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-23" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#0B6B66" stroke="none" style="stroke: none; fill: #0B6B66; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 {{la.e23}}" marker-end="url(#dc-arrow-head-filled-23)"></path></svg>
+
+<!-- ============ layer 1: data collection ============ -->
+<div style="position: absolute; left: 0px; top: {{y.s1}}px; width: 1490px; height: 0px">
+<div class="gl" style="color: #0B6B66">1 · Data collection</div>
+<button class="tg" onClick="{{ toggle.s1 }}" style="color: #0B6B66; border: 1px solid rgba(11,107,102,0.5)">{{lbl.s1}}</button>
+<sc-if value="{{open.s1}}" hint-placeholder-val="{{ true }}">
+<button class="cd" onClick="{{ pick.overture }}" style="left: 234px; top: 20px; width: 200px; height: 112px"><span><span class="kk" style="color: #0B6B66">Source · labels</span><span class="tt">Overture footprints</span><span class="ss">10 US metros; use tags give residential / non-residential</span></span></button>
+<button class="cd" onClick="{{ pick.ae }}" style="left: 474px; top: 20px; width: 200px; height: 112px"><span><span class="kk" style="color: #0B6B66">Source · embeddings</span><span class="tt">AlphaEarth 2024</span><span class="ss">64 embedding values per 10 m pixel</span></span></button>
+<button class="cd" onClick="{{ pick.s2 }}" style="left: 714px; top: 20px; width: 200px; height: 112px"><span><span class="kk" style="color: #0B6B66">Source · optical</span><span class="tt">Sentinel-2 L2A</span><span class="ss">Jun–Sep 2018 · blue, green, red, near-infrared</span></span></button>
+<button class="cd" onClick="{{ pick.ghsl }}" style="left: 1194px; top: 20px; width: 200px; height: 112px"><span><span class="kk" style="color: #0B6B66">Source · baseline</span><span class="tt">GHSL built-up</span><span class="ss">Built-up share and non-residential flag, 2018</span></span></button>
+</sc-if>
+<sc-if value="{{closed.s1}}" hint-placeholder-val="{{ false }}">
+<button class="cd" onClick="{{ toggle.s1 }}" style="left: 234px; top: 20px; width: 1160px; height: 56px"><span><span class="kk" style="color: #0B6B66">4 inputs · click to expand</span><span class="tt">Overture · AlphaEarth · Sentinel-2 · GHSL</span></span></button>
+</sc-if>
+</div>
+
+<!-- ============ layer 2: sample points on Overture ============ -->
+<div style="position: absolute; left: 0px; top: {{y.s2}}px; width: 1490px; height: 0px">
+<div class="gl" style="color: #2F55B8">2 · Sample points on Overture</div>
+<button class="tg" onClick="{{ toggle.s2 }}" style="color: #2F55B8; border: 1px solid rgba(47,85,184,0.5)">{{lbl.s2}}</button>
+<svg role="img" aria-label="From the Overture footprints down to the sample points, which carry the labels" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 330px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-1" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-1)"></path></svg>
+<svg role="img" aria-label="AlphaEarth is read at the same points; its 10 m pixel centres are where the points sit" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 570px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-2" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-2)"></path></svg>
+<svg role="img" aria-label="From the GHSL rasters down to the GHSL values at the points" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 1290px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #0B6B66; stroke-width: 2; stroke-dasharray: 6 6; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-3" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#0B6B66" stroke="none" style="stroke: none; fill: #0B6B66; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-3)"></path></svg>
+<sc-if value="{{open.s2}}" hint-placeholder-val="{{ true }}">
+<button class="cd" onClick="{{ pick.grid }}" style="left: 235px; top: 20px; width: 440px; height: 120px"><span><span class="kk" style="color: #2F55B8">Base · Overture</span><span class="tt">10 m sample points on buildings</span><span class="ss">One point every 10 m inside each labelled Overture building. Its label is the res / non-res cover of the 10 m square around it. AlphaEarth and GHSL are both read at these points.</span></span></button>
+<svg role="img" aria-label="GHSL is read at the same Overture points" width="520" height="8" viewBox="0 0 520 8" preserveAspectRatio="none" style="position: absolute; left: 674px; top: 76px; width: 520px; height: 8px; overflow: visible; fill: none; stroke: #0B6B66; stroke-width: 2; stroke-dasharray: 6 6; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-51" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#0B6B66" stroke="none" style="stroke: none; fill: #0B6B66; fill: context-stroke"></path></marker></defs><path d="M 0 4 L 515 4" marker-end="url(#dc-arrow-head-filled-51)"></path></svg>
+<div style="position: absolute; left: 880px; top: 56px; font-size: 11px; font-weight: 600; color: #0B6B66">same points</div>
+<button class="cd" onClick="{{ pick.overlay }}" style="left: 1194px; top: 20px; width: 200px; height: 120px"><span><span class="kk" style="color: #0B6B66">Read at the points · baseline</span><span class="tt">GHSL at the points</span><span class="ss">The GHSL pixel under each point gives its res / non-res share</span></span></button>
+</sc-if>
+<sc-if value="{{closed.s2}}" hint-placeholder-val="{{ false }}">
+<button class="cd" onClick="{{ toggle.s2 }}" style="left: 234px; top: 20px; width: 1160px; height: 56px"><span><span class="kk" style="color: #2F55B8">2 blocks · click to expand</span><span class="tt">10 m points on Overture buildings · GHSL read at the same points</span></span></button>
+</sc-if>
+</div>
+
+<!-- ============ layer 3: balance ============ -->
+<div style="position: absolute; left: 0px; top: {{y.s3}}px; width: 1490px; height: 0px">
+<div class="gl" style="color: #6A3FA0">3 · Tile-level balance</div>
+<svg role="img" aria-label="From the 10 m tile grid down to the tile-level balance" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 450px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-5" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-5)"></path></svg>
+<button class="cd" onClick="{{ pick.balance }}" style="left: 234px; top: 20px; width: 440px; height: 128px"><span><span class="kk" style="color: #6A3FA0">Balance · per metro</span><span class="tt">1 : 1 residential : non-residential</span><span class="ss">Within each metro, random tiles of the larger class are dropped until both classes match: 577,249 tiles per class over 10 metros.</span></span></button>
+<div style="position: absolute; left: 960px; top: 34px; width: 190px; font-size: 11px; line-height: 14px; letter-spacing: .06em; text-transform: uppercase; font-weight: 600; color: #9A5B13">Building-level branch</div>
+<div style="position: absolute; left: 960px; top: 52px; width: 190px; font-size: 12px; line-height: 16px; color: #5A6270">Same balanced tiles, with features tied to each tile's building. 2-way only.</div>
+<svg role="img" aria-label="From the balanced tiles to the footprint-level branch" width="384" height="100" viewBox="0 0 384 100" preserveAspectRatio="none" style="position: absolute; left: 674px; top: 116px; width: 384px; height: 100px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-40" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 0 4 L 380 4 L 380 91" marker-end="url(#dc-arrow-head-filled-40)"></path></svg>
+</div>
+
+<!-- ============ layer 4: features ============ -->
+<div style="position: absolute; left: 0px; top: {{y.s4}}px; width: 1490px; height: 0px">
+<div class="gl" style="color: #1F6F43">4 · Preprocessing and features</div>
+<button class="tg" onClick="{{ toggle.s4 }}" style="color: #1F6F43; border: 1px solid rgba(31,111,67,0.5)">{{lbl.s4}}</button>
+<svg role="img" aria-label="From the tile-level balance down to the AlphaEarth centre pixel features" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 330px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-6" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-6)"></path></svg>
+<svg role="img" aria-label="From the tile-level balance down to the AlphaEarth ring features" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 570px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-7" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-7)"></path></svg>
+<sc-if value="{{open.s4}}" hint-placeholder-val="{{ true }}">
+<button class="cd" onClick="{{ pick.f_centre }}" style="left: 234px; top: 20px; width: 200px; height: 128px"><span><span class="kk" style="color: #1F6F43">Feature · 64</span><span class="tt">AlphaEarth centre value</span><span class="ss">The 64 AlphaEarth values at the tile itself</span></span></button>
+<button class="cd" onClick="{{ pick.f_rings }}" style="left: 474px; top: 20px; width: 200px; height: 128px"><span><span class="kk" style="color: #1F6F43">Feature · 384</span><span class="tt">AlphaEarth rings</span><span class="ss">Mean and spread of AlphaEarth in rings 0–50, 50–100 and 100–200 m around the tile</span></span></button>
+<button class="cd" onClick="{{ pick.f_s2 }}" style="left: 714px; top: 20px; width: 200px; height: 128px"><span><span class="kk" style="color: #1F6F43">Feature · 10</span><span class="tt">Sentinel-2 tile features</span><span class="ss">7 from the tile pixel + 3 from the surrounding 50 m</span></span></button>
+<button class="cd" onClick="{{ pick.fp_s2 }}" style="left: 954px; top: 20px; width: 200px; height: 128px"><span><span class="kk" style="color: #1F6F43">Feature · 16 · building level</span><span class="tt">Sentinel-2 of the building</span><span class="ss">Colour 7 + texture 3 around the tile's building, + shape 3 + summary 3</span></span></button>
+<svg role="img" aria-label="From the AlphaEarth centre pixel features down to the feature table" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 330px; top: 148px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-8" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-8)"></path></svg>
+<svg role="img" aria-label="From the AlphaEarth ring features down to the feature table" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 570px; top: 148px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-9" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-9)"></path></svg>
+<svg role="img" aria-label="From the S2 tile features down to the feature table" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 810px; top: 148px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-10" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-10)"></path></svg>
+<button class="cd" onClick="{{ pick.table }}" style="left: 234px; top: 212px; width: 680px; height: 96px"><span><span class="kk" style="color: #1F6F43">Output · one table per metro</span><span class="tt">Feature table</span><span class="ss">Labels + 64 AlphaEarth + 384 ring + 10 Sentinel-2 features per tile. Serves both tasks.</span></span></button>
+<svg role="img" aria-label="From the S2 building chip down to the footprint feature table" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 1050px; top: 148px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-41" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-41)"></path></svg>
+<button class="cd" onClick="{{ pick.fp_table }}" style="left: 954px; top: 212px; width: 200px; height: 96px"><span><span class="kk" style="color: #1F6F43">Output · building level</span><span class="tt">Table + building map</span><span class="ss">Same features with 16 building values, plus which pixels belong to which building</span></span></button>
+</sc-if>
+<sc-if value="{{closed.s4}}" hint-placeholder-val="{{ false }}">
+<button class="cd" onClick="{{ pick.table }}" style="left: 234px; top: 20px; width: 680px; height: 96px"><span><span class="kk" style="color: #1F6F43">Output · one table per metro</span><span class="tt">Feature table</span><span class="ss">Labels + 64 AlphaEarth + 384 ring + 10 Sentinel-2 features per tile. Serves both tasks.</span></span></button>
+<button class="cd" onClick="{{ pick.fp_table }}" style="left: 954px; top: 20px; width: 200px; height: 96px"><span><span class="kk" style="color: #1F6F43">Output · building level</span><span class="tt">Table + building map</span><span class="ss">Same features with 16 building values, plus which pixels belong to which building</span></span></button>
+</sc-if>
+</div>
+
+<!-- ============ layer 5: split ============ -->
+<div style="position: absolute; left: 0px; top: {{y.s5}}px; width: 1490px; height: 0px">
+<div class="gl" style="color: #B03A5B">5 · Split into two tasks</div>
+<button class="tg" onClick="{{ toggle.s5 }}" style="color: #B03A5B; border: 1px solid rgba(176,58,91,0.5)">{{lbl.s5}}</button>
+<svg role="img" aria-label="From the feature table to the 2-way task" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 390px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-11" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-11)"></path></svg>
+<svg role="img" aria-label="From the feature table to the 3-way task" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 750px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-12" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-12)"></path></svg>
+<svg role="img" aria-label="From the footprint feature table to the footprint 2-way task" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 1050px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-42" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-42)"></path></svg>
+<sc-if value="{{open.s5}}" hint-placeholder-val="{{ true }}">
+<button class="cd" onClick="{{ pick.twoway }}" style="left: 234px; top: 20px; width: 320px; height: 168px"><span><span class="kk" style="color: #B03A5B">Task · 2-way</span><span class="tt">Residential vs non-residential</span><span class="ss">1,154,498 tiles, half residential and half non-residential. The model predicts both shares; the larger one gives the class.</span></span></button>
+<button class="cd" onClick="{{ pick.threeway }}" style="left: 594px; top: 20px; width: 320px; height: 168px"><span><span class="kk" style="color: #B03A5B">Task · 3-way</span><span class="tt">Res vs non-res vs empty</span><span class="ss">Adds one empty-land tile per residential tile: 1,731,747 tiles, 1 : 1 : 1. Low predicted shares mean empty.</span></span></button>
+<button class="cd" onClick="{{ pick.fp_task }}" style="left: 954px; top: 20px; width: 200px; height: 168px"><span><span class="kk" style="color: #B03A5B">Task · building level</span><span class="tt">2-way only</span><span class="ss">Same 1,154,498 tiles. No 3-way: an empty tile has no building, so the building mask would give its class away.</span></span></button>
+</sc-if>
+<sc-if value="{{closed.s5}}" hint-placeholder-val="{{ false }}">
+<button class="cd" onClick="{{ toggle.s5 }}" style="left: 234px; top: 20px; width: 920px; height: 56px"><span><span class="kk" style="color: #B03A5B">3 blocks · click to expand</span><span class="tt">2-way (res, non-res) · 3-way (res, non-res, empty) · building level: 2-way only</span></span></button>
+</sc-if>
+</div>
+
+<!-- ============ layer 6: model ============ -->
+<div style="position: absolute; left: 0px; top: {{y.s6}}px; width: 1490px; height: 0px">
+<div class="gl" style="color: #2F55B8">6 · ViT + S2 + rings model</div>
+<button class="tg" onClick="{{ toggle.s6 }}" style="color: #2F55B8; border: 1px solid rgba(47,85,184,0.5)">{{lbl.s6}}</button>
+<svg role="img" aria-label="From the 2-way task to the shared network" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 390px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-13" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-13)"></path></svg>
+<svg role="img" aria-label="From the 3-way task to the shared network" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 750px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-14" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-14)"></path></svg>
+<svg role="img" aria-label="From the footprint 2-way task to the shared network" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 1050px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-43" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-43)"></path></svg>
+<button class="cd" onClick="{{ pick.header }}" style="left: 234px; top: 20px; width: 920px; height: 96px"><span><span class="kk" style="color: #2F55B8">Model · one network</span><span class="tt">Fusion network: image + feature vectors</span><span class="ss">One network for both tasks and both levels. It predicts the residential and non-residential share of each tile.</span></span></button>
+<sc-if value="{{open.s6}}" hint-placeholder-val="{{ true }}">
+<svg role="img" aria-label="From the shared network down to the ViT branch" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 330px; top: 116px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-15" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-15)"></path></svg>
+<svg role="img" aria-label="From the shared network down to the AlphaEarth centre branch" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 570px; top: 116px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-16" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-16)"></path></svg>
+<svg role="img" aria-label="From the shared network down to the side vector branch" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 810px; top: 116px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-17" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-17)"></path></svg>
+<button class="cd" onClick="{{ pick.vit }}" style="left: 234px; top: 180px; width: 200px; height: 144px"><span><span class="kk" style="color: #2F55B8">Branch · image</span><span class="tt">Vision transformer on the AlphaEarth patch</span><span class="ss">160 m AlphaEarth patch around the tile, cut into 16 patches of 40 m</span></span></button>
+<button class="cd" onClick="{{ pick.centre }}" style="left: 474px; top: 180px; width: 200px; height: 144px"><span><span class="kk" style="color: #2F55B8">Branch · vector</span><span class="tt">AlphaEarth centre, 64 values</span><span class="ss">The tile's own AlphaEarth vector</span></span></button>
+<button class="cd" onClick="{{ pick.side }}" style="left: 714px; top: 180px; width: 200px; height: 144px"><span><span class="kk" style="color: #2F55B8">Branch · vector</span><span class="tt">Side features, 394 values</span><span class="ss">Sentinel-2 10 + rings 384</span></span></button>
+<svg role="img" aria-label="From the shared network down to the footprint inputs" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 1050px; top: 116px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-44" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-44)"></path></svg>
+<button class="cd" onClick="{{ pick.fp_model }}" style="left: 954px; top: 180px; width: 200px; height: 144px"><span><span class="kk" style="color: #2F55B8">Branch · building level</span><span class="tt">Building mask + 400 side values</span><span class="ss">Attention only on patches touching the tile's building. Side = 16 building values + 384 rings.</span></span></button>
+<svg role="img" aria-label="From the footprint inputs down to the fusion head" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 1050px; top: 324px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-45" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-45)"></path></svg>
+<svg role="img" aria-label="From the ViT branch down to the fusion head" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 330px; top: 324px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-18" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-18)"></path></svg>
+<svg role="img" aria-label="From the AlphaEarth centre branch down to the fusion head" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 570px; top: 324px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-19" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-19)"></path></svg>
+<svg role="img" aria-label="From the side vector branch down to the fusion head" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 810px; top: 324px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-20" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-20)"></path></svg>
+<button class="cd" onClick="{{ pick.head }}" style="left: 234px; top: 388px; width: 920px; height: 96px"><span><span class="kk" style="color: #2F55B8">Head</span><span class="tt">Head: combine and predict</span><span class="ss">Joins the three branches (586 values; 592 at building level) and outputs the residential and non-residential share.</span></span></button>
+</sc-if>
+</div>
+
+<!-- ============ layer 7: training ============ -->
+<div style="position: absolute; left: 0px; top: {{y.s7}}px; width: 1490px; height: 0px">
+<div class="gl" style="color: #6A3FA0">7 · Training</div>
+<div style="position: absolute; left: 64px; top: 44px; width: 150px; font-size: 12px; line-height: 17px; color: #5A6270">Three branches: leave one region out inside the US; leave one country out from the US to India and Africa, at tile and at building level.</div>
+<svg role="img" aria-label="From the network down to leave-one-region-out training" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 386px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-21" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-21)"></path></svg>
+<svg role="img" aria-label="From the network down to leave-one-country-out training" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 746px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-30" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-30)"></path></svg>
+<svg role="img" aria-label="From the network down to footprint leave-one-country-out training" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 1050px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-46" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-46)"></path></svg>
+<button class="cd" onClick="{{ pick.train }}" style="left: 234px; top: 20px; width: 320px; height: 232px"><span><span class="kk" style="color: #6A3FA0">Leave one region out · USA</span><span class="tt">Leave one region out, 10 folds</span><span class="ss">Hold out 1 of 10 metros, train on the other 9, test on the held-out one. Repeated for every metro.</span></span></button>
+<button class="cd" onClick="{{ pick.loco }}" style="left: 594px; top: 20px; width: 320px; height: 120px"><span><span class="kk" style="color: #6A3FA0">Leave one country out · tile level</span><span class="tt">Train on all 10 US metros</span><span class="ss">Training stopped when India validation stopped improving; best epoch 3 of 6.</span></span></button>
+<svg role="img" aria-label="Validation IDs feed early stopping" width="8" height="48" viewBox="0 0 8 48" preserveAspectRatio="none" style="position: absolute; left: 800px; top: 140px; width: 8px; height: 48px; overflow: visible; fill: none; stroke: #6A3FA0; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-31" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6A3FA0" stroke="none" style="stroke: none; fill: #6A3FA0; fill: context-stroke"></path></marker></defs><path d="M 4 48 L 4 4" marker-end="url(#dc-arrow-head-filled-31)"></path></svg>
+<div style="position: absolute; left: 814px; top: 154px; font-size: 11px; font-weight: 600; color: #6A3FA0">val IDs</div>
+<button class="cd" onClick="{{ pick.cohort }}" style="left: 694px; top: 188px; width: 220px; height: 64px"><span><span class="kk" style="color: #6A3FA0">Fixed test areas</span><span class="tt">2 km blocks, 20 / 80</span></span></button>
+<button class="cd" onClick="{{ pick.fp_train }}" style="left: 954px; top: 20px; width: 200px; height: 120px"><span><span class="kk" style="color: #6A3FA0">Leave one country out · building</span><span class="tt">Train on 10 US metros</span><span class="ss">Same India validation rule; best epoch 1 of 4.</span></span></button>
+<svg role="img" aria-label="Validation IDs also feed footprint early stopping" width="90" height="74" viewBox="0 0 90 74" preserveAspectRatio="none" style="position: absolute; left: 914px; top: 140px; width: 90px; height: 74px; overflow: visible; fill: none; stroke: #6A3FA0; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-47" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6A3FA0" stroke="none" style="stroke: none; fill: #6A3FA0; fill: context-stroke"></path></marker></defs><path d="M 0 70 L 86 70 L 86 4" marker-end="url(#dc-arrow-head-filled-47)"></path></svg>
+<svg role="img" aria-label="From the US-trained building model down to fine-tuning" width="8" height="176" viewBox="0 0 8 176" preserveAspectRatio="none" style="position: absolute; left: 1096px; top: 140px; width: 8px; height: 176px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-49" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 172" marker-end="url(#dc-arrow-head-filled-49)"></path></svg>
+<svg role="img" aria-label="From the US-trained tile model down to fine-tuning" width="8" height="176" viewBox="0 0 8 176" preserveAspectRatio="none" style="position: absolute; left: 636px; top: 140px; width: 8px; height: 176px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-33" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 172" marker-end="url(#dc-arrow-head-filled-33)"></path></svg>
+<svg role="img" aria-label="Validation-area tiles go to fine-tuning" width="8" height="64" viewBox="0 0 8 64" preserveAspectRatio="none" style="position: absolute; left: 800px; top: 252px; width: 8px; height: 64px; overflow: visible; fill: none; stroke: #6A3FA0; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-34" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6A3FA0" stroke="none" style="stroke: none; fill: #6A3FA0; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 60" marker-end="url(#dc-arrow-head-filled-34)"></path></svg>
+<div style="position: absolute; left: 814px; top: 266px; font-size: 11px; font-weight: 600; color: #6A3FA0">target tiles</div>
+</div>
+
+<!-- ============ layer 8: fine-tuning ============ -->
+<div style="position: absolute; left: 0px; top: {{y.s8}}px; width: 1490px; height: 0px">
+<div class="gl" style="color: #BF4A1A">8 · Fine-tuning</div>
+<div style="position: absolute; left: 64px; top: 44px; width: 150px; font-size: 12px; line-height: 17px; color: #5A6270">Leave-one-country-out models only. Evaluation scores each target model twice: as trained, and after fine-tuning.</div>
+<div style="position: absolute; left: 400px; top: 70px; width: 150px; font-size: 11px; line-height: 14px; font-weight: 600; color: #5A6270">Leave one region out: no fine-tuning</div>
+<button class="cd" onClick="{{ pick.ft_train }}" style="left: 594px; top: 20px; width: 560px; height: 104px"><span><span class="kk" style="color: #BF4A1A">Stage 2 · India, Africa</span><span class="tt">Fine-tune the US model on target tiles</span><span class="ss">Starts from the US weights (tile or building level) and keeps training on a small labelled set from the target country for a fixed 5 epochs.</span></span></button>
+<div style="position: absolute; left: 584px; top: 130px; width: 580px; height: 104px; box-sizing: border-box; border: 1.5px dashed rgba(191,74,26,0.45); border-radius: 14px; pointer-events: none"></div>
+<div style="position: absolute; left: 598px; top: 136px; font-size: 11px; line-height: 14px; letter-spacing: .06em; text-transform: uppercase; font-weight: 600; color: #BF4A1A">Fine-tune set</div>
+<button class="cd" onClick="{{ pick.ft_loro }}" style="left: 594px; top: 154px; width: 560px; height: 72px"><span><span class="kk" style="color: #BF4A1A">Repeated for every target city</span><span class="tt">Leave one city out</span><span class="ss">Fine-tune on all target cities but one, then test on the city left out</span></span></button>
+<div style="position: absolute; left: 1184px; top: 56px; width: 96px; font-size: 11px; line-height: 14px; font-weight: 600; color: #6A3FA0">without fine-tuning: skips this stage</div>
+</div>
+
+<!-- ============ layer 9: evaluation ============ -->
+<div style="position: absolute; left: 0px; top: {{y.s9}}px; width: 1490px; height: 0px">
+<div class="gl" style="color: #0B6B66">9 · Evaluation</div>
+<button class="tg" onClick="{{ toggle.s9 }}" style="color: #0B6B66; border: 1px solid rgba(11,107,102,0.5)">{{lbl.s9}}</button>
+<sc-if value="{{open.s9}}" hint-placeholder-val="{{ true }}">
+<button class="cd" onClick="{{ pick.oof }}" style="left: 234px; top: 20px; width: 320px; height: 136px"><span><span class="kk" style="color: #0B6B66">Eval · leave one region out, USA</span><span class="tt">Held-out metro predictions</span><span class="ss">Each metro is scored by the model that never saw it. Pooled and per metro.</span></span></button>
+<button class="cd" onClick="{{ pick.ft_eval }}" style="left: 594px; top: 20px; width: 260px; height: 136px"><span><span class="kk" style="color: #BF4A1A">With fine-tuning</span><span class="tt">Fine-tuned model</span><span class="ss">Each city scored by the model fine-tuned without it</span></span></button>
+<div style="position: absolute; left: 858px; top: 72px; width: 32px; height: 32px; box-sizing: border-box; border-radius: 16px; background: #ffffff; border: 1px solid #D3CFC3; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: #1B2230">vs</div>
+<button class="cd" onClick="{{ pick.zs_eval }}" style="left: 894px; top: 20px; width: 260px; height: 136px"><span><span class="kk" style="color: #6A3FA0">Without fine-tuning</span><span class="tt">Zero-shot US model</span><span class="ss">Same cities and tiles; no target labels used</span></span></button>
+<button class="cd" onClick="{{ pick.ghslbase }}" style="left: 1194px; top: 20px; width: 200px; height: 136px"><span><span class="kk" style="color: #0B6B66">Eval · baseline</span><span class="tt">GHSL, same tiles</span><span class="ss">No training needed; scored the same way on the same tiles.</span></span></button>
+</sc-if>
+</div>
+
+<!-- ============ layer 10: metrics ============ -->
+<div style="position: absolute; left: 0px; top: {{y.s10}}px; width: 1490px; height: 0px">
+<div class="gl" style="color: #1B2230">10 · Metrics</div>
+<div style="position: absolute; left: 64px; top: 44px; width: 150px; font-size: 12px; line-height: 17px; color: #5A6270">Two settings, each scored within the US and across countries. Soft MAE: share error, lower is better. Macro F1: class accuracy, higher is better.<br><br>OlmoEarth, a second embedding, is compared so far in every polygon-free result (USA, zero-shot and fine-tuned). Polygon-known results are AlphaEarth only.</div>
+<sc-if value="{{anyMx}}" hint-placeholder-val="{{ true }}">
+<div style="position: absolute; left: 64px; top: 330px; width: 150px; font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: #5A6270">Training loss</div>
+<div role="group" aria-label="Training loss" style="position: absolute; left: 64px; top: 348px; display: inline-flex; border: 1px solid #1B2230; border-radius: 8px; overflow: hidden">
+<button onClick="{{ setL1 }}" aria-label="Show L1 results" style="padding: 5px 16px; font: inherit; font-size: 13px; font-weight: 600; border: none; cursor: pointer; background: {{lb.l1.bg}}; color: {{lb.l1.fg}}">L1</button>
+<button onClick="{{ setL2 }}" aria-label="Show L2 results" style="padding: 5px 16px; font: inherit; font-size: 13px; font-weight: 600; border: none; border-left: 1px solid #1B2230; cursor: pointer; background: {{lb.l2.bg}}; color: {{lb.l2.fg}}">L2</button>
+</div>
+</sc-if>
+<svg role="img" aria-label="From evaluation down to the polygon-free setting" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 510px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-60" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-60)"></path></svg>
+<button class="cd" onClick="{{ tgl.pf }}" style="left: 234px; top: 20px; width: 560px; height: 112px"><span><span class="kk" style="color: #1B2230">Setting 1 · works anywhere</span><span class="tt">Polygon-free</span><span class="ss">No building outlines needed: AlphaEarth (or OlmoEarth) and Sentinel-2 only.</span><span class="ss" style="margin-top: 6px; font-weight: 600; color: #1B2230">{{rg.pf}}</span></span></button>
+<sc-if value="{{mx.pf}}" hint-placeholder-val="{{ false }}">
+<svg role="img" aria-label="Down to the within-country results" width="8" height="24" viewBox="0 0 8 24" preserveAspectRatio="none" style="position: absolute; left: 292px; top: 132px; width: 8px; height: 24px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-61" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 20" marker-end="url(#dc-arrow-head-filled-61)"></path></svg>
+<svg role="img" aria-label="Down to the across-country results" width="8" height="24" viewBox="0 0 8 24" preserveAspectRatio="none" style="position: absolute; left: 580px; top: 132px; width: 8px; height: 24px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-62" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 20" marker-end="url(#dc-arrow-head-filled-62)"></path></svg>
+<button class="cd" onClick="{{ pick.us_pf }}" style="left: 234px; top: 156px; width: 124px; height: 300px"><span><span class="kk" style="color: #1B2230">Within country</span><span class="tt">USA, 10 metros</span><span class="ss">Leave one region out</span><span class="ss" style="margin-top: 8px; color: #1B2230">AlphaEarth</span><span class="ss" style="color: #1B2230">MAE 0.199 · F1 0.835</span><span class="ss" style="margin-top: 6px; color: #1B2230">OlmoEarth</span><span class="ss" style="color: #1B2230">MAE 0.158 · F1 0.877</span><span class="ss" style="margin-top: 6px">GHSL</span><span class="ss">MAE 0.215 · F1 0.821</span></span></button>
+<div style="position: absolute; left: 374px; top: 156px; width: 420px; height: 300px; box-sizing: border-box; border: 1.5px dashed rgba(27,34,48,0.30); border-radius: 14px; background: rgba(255,255,255,0.35)"></div>
+<div style="position: absolute; left: 388px; top: 164px; width: 300px; font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: #1B2230">Across countries</div>
+<div style="position: absolute; left: 382px; top: 184px; width: 404px; height: 128px; box-sizing: border-box; border: 1.5px solid rgba(106,63,160,0.35); border-radius: 14px; background: rgba(106,63,160,0.06)"></div>
+<div style="position: absolute; left: 394px; top: 191px; width: 380px; font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: #6A3FA0">Zero-shot · no target labels</div>
+<button class="cd" onClick="{{ pick.in_pf_zs }}" style="left: 390px; top: 210px; width: 190px; height: 94px"><span><span class="tt">India</span><span class="ss" style="margin-top: 4px; color: #1B2230">AlphaEarth {{cv.in_pf_zs.ae}}</span><span class="ss" style="color: #1B2230">OlmoEarth {{cv.in_pf_zs.ol}}</span><span class="ss">GHSL 0.254 · 0.613</span></span></button>
+<button class="cd" onClick="{{ pick.af_pf_zs }}" style="left: 588px; top: 210px; width: 190px; height: 94px"><span><span class="tt">Africa</span><span class="ss" style="margin-top: 4px; color: #1B2230">AlphaEarth {{cv.af_pf_zs.ae}}</span><span class="ss" style="color: #1B2230">OlmoEarth {{cv.af_pf_zs.ol}}</span><span class="ss">GHSL 0.226 · 0.672</span></span></button>
+<div style="position: absolute; left: 382px; top: 320px; width: 404px; height: 128px; box-sizing: border-box; border: 1.5px solid rgba(191,74,26,0.35); border-radius: 14px; background: rgba(191,74,26,0.06)"></div>
+<div style="position: absolute; left: 394px; top: 327px; width: 380px; font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: #BF4A1A">Fine-tuned · city left out</div>
+<button class="cd" onClick="{{ pick.in_pf_ft }}" style="left: 390px; top: 346px; width: 190px; height: 94px"><span><span class="tt">India</span><span class="ss" style="margin-top: 4px; color: #1B2230">AlphaEarth {{cv.in_pf_ft.ae}}</span><span class="ss" style="color: #1B2230">OlmoEarth {{cv.in_pf_ft.ol}}</span><span class="ss">GHSL 0.254 · 0.613</span></span></button>
+<button class="cd" onClick="{{ pick.af_pf_ft }}" style="left: 588px; top: 346px; width: 190px; height: 94px"><span><span class="tt">Africa</span><span class="ss" style="margin-top: 4px; color: #1B2230">AlphaEarth {{cv.af_pf_ft.ae}}</span><span class="ss" style="color: #1B2230">OlmoEarth {{cv.af_pf_ft.ol}}</span><span class="ss">GHSL 0.226 · 0.672</span></span></button>
+</sc-if>
+<svg role="img" aria-label="From evaluation down to the polygon known, use label missing setting" width="8" height="63" viewBox="0 0 8 63" preserveAspectRatio="none" style="position: absolute; left: 1110px; top: -44px; width: 8px; height: 63px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-63" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 59" marker-end="url(#dc-arrow-head-filled-63)"></path></svg>
+<button class="cd" onClick="{{ tgl.bk }}" style="left: 834px; top: 20px; width: 560px; height: 112px"><span><span class="kk" style="color: #1B2230">Setting 2 · fills Overture gaps</span><span class="tt">Polygon known, use label missing</span><span class="ss">The outline is known but Overture has no use tag; the model supplies it.</span><span class="ss" style="margin-top: 6px; font-weight: 600; color: #1B2230">{{rg.bk}}</span></span></button>
+<sc-if value="{{mx.bk}}" hint-placeholder-val="{{ false }}">
+<svg role="img" aria-label="Down to the within-country results" width="8" height="24" viewBox="0 0 8 24" preserveAspectRatio="none" style="position: absolute; left: 892px; top: 132px; width: 8px; height: 24px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-64" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 20" marker-end="url(#dc-arrow-head-filled-64)"></path></svg>
+<svg role="img" aria-label="Down to the across-country results" width="8" height="24" viewBox="0 0 8 24" preserveAspectRatio="none" style="position: absolute; left: 1180px; top: 132px; width: 8px; height: 24px; overflow: visible; fill: none; stroke: #6B7385; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round"><defs><marker id="dc-arrow-head-filled-65" orient="auto" markerWidth="5" markerHeight="5" refX="2" refY="2" overflow="visible"><path d="M0 0 L4 2 L0 4 Z" fill="#6B7385" stroke="none" style="stroke: none; fill: #6B7385; fill: context-stroke"></path></marker></defs><path d="M 4 0 L 4 20" marker-end="url(#dc-arrow-head-filled-65)"></path></svg>
+<button class="cd" onClick="{{ pick.us_bk }}" style="left: 834px; top: 156px; width: 124px; height: 300px"><span><span class="kk" style="color: #1B2230">Within country</span><span class="tt">USA, 10 metros</span><span class="ss">Leave one region out</span><span class="ss" style="margin-top: 8px; color: #1B2230">MAE 0.171</span><span class="ss" style="margin-top: 0px; color: #1B2230">F1 0.861</span><span class="ss" style="margin-top: 6px">GHSL</span><span class="ss">MAE 0.215</span><span class="ss">F1 0.821</span></span></button>
+<div style="position: absolute; left: 974px; top: 156px; width: 420px; height: 300px; box-sizing: border-box; border: 1.5px dashed rgba(27,34,48,0.30); border-radius: 14px; background: rgba(255,255,255,0.35)"></div>
+<div style="position: absolute; left: 988px; top: 164px; width: 300px; font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: #1B2230">Across countries</div>
+<div style="position: absolute; left: 982px; top: 184px; width: 404px; height: 128px; box-sizing: border-box; border: 1.5px solid rgba(106,63,160,0.35); border-radius: 14px; background: rgba(106,63,160,0.06)"></div>
+<div style="position: absolute; left: 994px; top: 191px; width: 380px; font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: #6A3FA0">Zero-shot · no target labels</div>
+<button class="cd" onClick="{{ pick.in_bk_zs }}" style="left: 990px; top: 210px; width: 190px; height: 94px"><span><span class="tt">India</span><span class="ss" style="margin-top: 4px; color: #1B2230">{{cv.in_bk_zs.ae}}</span><span class="ss">GHSL 0.254 · 0.613</span></span></button>
+<button class="cd" onClick="{{ pick.af_bk_zs }}" style="left: 1188px; top: 210px; width: 190px; height: 94px"><span><span class="tt">Africa</span><span class="ss" style="margin-top: 4px; color: #1B2230">{{cv.af_bk_zs.ae}}</span><span class="ss">GHSL 0.226 · 0.672</span></span></button>
+<div style="position: absolute; left: 982px; top: 320px; width: 404px; height: 128px; box-sizing: border-box; border: 1.5px solid rgba(191,74,26,0.35); border-radius: 14px; background: rgba(191,74,26,0.06)"></div>
+<div style="position: absolute; left: 994px; top: 327px; width: 380px; font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: #BF4A1A">Fine-tuned · city left out</div>
+<button class="cd" onClick="{{ pick.in_bk_ft }}" style="left: 990px; top: 346px; width: 190px; height: 94px"><span><span class="tt">India</span><span class="ss" style="margin-top: 4px; color: #1B2230">{{cv.in_bk_ft.ae}}</span><span class="ss">GHSL 0.254 · 0.613</span></span></button>
+<button class="cd" onClick="{{ pick.af_bk_ft }}" style="left: 1188px; top: 346px; width: 190px; height: 94px"><span><span class="tt">Africa</span><span class="ss" style="margin-top: 4px; color: #1B2230">{{cv.af_bk_ft.ae}}</span><span class="ss">GHSL 0.226 · 0.672</span></span></button>
+</sc-if>
+</div>
+
+<!-- selection ring -->
+<div style="position: absolute; left: {{ring.left}}px; top: {{ring.top}}px; width: {{ring.w}}px; height: {{ring.h}}px; box-sizing: border-box; border: 3px solid #B36200; border-radius: 15px; pointer-events: none; opacity: {{ring.op}}"></div>
+
+<!-- empty detail column hint -->
+<sc-if value="{{isIntro}}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; left: 1530px; top: {{introTop}}px; width: 1176px; height: 220px; box-sizing: border-box; border: 2px dashed #CFC9BA; border-radius: 22px; display: flex; align-items: center; justify-content: center; font-size: 17px; line-height: 24px; color: #6B7280">Click any block on the left to see its details here.</div>
+</sc-if>
+
+<!-- detail pop-up (shown only while a block is selected) -->
+<sc-if value="{{notIntro}}" hint-placeholder-val="{{ true }}">
+<div aria-hidden="true" style="position: absolute; left: {{pop.ax}}px; top: {{pop.ay}}px; width: {{pop.aw2}}px; height: 0px; border-top: 2px dashed #B36200; pointer-events: none"></div>
+<div aria-hidden="true" style="position: absolute; left: 1518px; top: {{pop.atip}}px; width: 0; height: 0; border-top: 7px solid transparent; border-bottom: 7px solid transparent; border-left: 10px solid #B36200; pointer-events: none"></div>
+<div role="dialog" aria-label="{{d.title}}" style="position: absolute; left: {{pop.left}}px; top: {{pop.top}}px; width: {{pop.w}}px; box-sizing: border-box; padding: 28px; background: #ffffff; border: 1px solid #D3CFC3; border-radius: 22px; box-shadow: 0 4px 8px rgba(27,34,48,0.10), 0 28px 70px rgba(27,34,48,0.30); display: flex; flex-direction: {{pop.dir}}; gap: {{pop.gap}}px; align-items: flex-start">
+<div style="flex: 0 0 auto; width: {{pop.tw}}px; padding-top: 4px; display: {{pop.tdisp}}; gap: 32px; align-items: flex-start">
+<div style="flex: 0 0 {{pop.aw}}px">
+<div style="font-size: 12px; line-height: 16px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: {{d.color}}">{{d.kicker}}</div>
+<h2 style="margin: 8px 0 0; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 26px; line-height: 32px; font-weight: 600; color: #1B2230">{{d.title}}</h2>
+<sc-if value="{{hasPool}}" hint-placeholder-val="{{ false }}">
+<div style="margin-top: 16px; padding: 14px 16px 12px; background: #F2F7F8; border: 1px solid #D5E5E9; border-radius: 12px">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
+<div style="font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 700; color: #2B7F91">Pooled metrics</div>
+<div role="group" aria-label="Training loss" style="display: inline-flex; border: 1px solid #1B2230; border-radius: 8px; overflow: hidden">
+<button onClick="{{ setL1 }}" aria-label="Show L1 results" style="padding: 3px 12px; font: inherit; font-size: 12px; font-weight: 600; border: none; cursor: pointer; background: {{lb.l1.bg}}; color: {{lb.l1.fg}}">L1</button>
+<button onClick="{{ setL2 }}" aria-label="Show L2 results" style="padding: 3px 12px; font: inherit; font-size: 12px; font-weight: 600; border: none; border-left: 1px solid #1B2230; cursor: pointer; background: {{lb.l2.bg}}; color: {{lb.l2.fg}}">L2</button>
+</div>
+</div>
+<div style="margin-top: 10px; display: grid; grid-template-columns: 1fr 64px 64px; column-gap: 8px; align-items: center; font-size: 13px; line-height: 18px; color: #5A6270">
+<div></div><div style="text-align: right">Soft MAE</div><div style="text-align: right">Macro F1</div>
+</div>
+<sc-for list="{{pool.rows}}" as="r" hint-placeholder-count="3">
+<div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid #DCE8EB; display: grid; grid-template-columns: 1fr 64px 64px; column-gap: 8px; align-items: center; font-size: 15px; line-height: 20px; color: #1B2230">
+<div style="display: flex; align-items: center; gap: 8px"><span style="display: inline-block; width: 10px; height: 10px; border-radius: 5px; background: {{r.c}}"></span>{{r.name}}</div>
+<div style="text-align: right; font-variant-numeric: tabular-nums; font-weight: {{r.mw}}">{{r.mae}}</div>
+<div style="text-align: right; font-variant-numeric: tabular-nums; font-weight: {{r.fw}}">{{r.f1}}</div>
+</div>
+</sc-for>
+<div style="margin-top: 10px; font-size: 12px; line-height: 16px; color: #5A6270">{{pool.n}} · bold = best</div>
+<div style="margin-top: 4px; font-size: 12px; line-height: 16px; color: #5A6270">{{lossNote}}</div>
+</div>
+</sc-if>
+<sc-if value="{{noPool}}" hint-placeholder-val="{{ true }}">
+<p style="margin: 12px 0 0; font-size: 17px; line-height: 26px; color: #3A4250">{{d.summary}}</p>
+</sc-if>
+<sc-if value="{{hasDef}}" hint-placeholder-val="{{ false }}">
+<div style="margin-top: 16px; padding: 14px 16px 16px; background: #F2F7F8; border: 1px solid #D5E5E9; border-radius: 12px">
+<div style="font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 700; color: #2B7F91">{{defn.kicker}}</div>
+<sc-if value="{{defTitle}}" hint-placeholder-val="{{ true }}">
+<div style="margin-top: 4px; font-family: 'Space Grotesk', Inter, sans-serif; font-size: 17px; line-height: 22px; font-weight: 600; color: #1B2230">{{defn.title}}</div>
+</sc-if>
+<ul style="margin: 8px 0 0; padding-left: 18px; font-size: 13.5px; line-height: 19px; color: #3A4250">
+<sc-for list="{{defn.items}}" as="it" hint-placeholder-count="4">
+<li style="margin-top: 6px"><b style="color: #1B2230">{{it.n}}</b> {{it.t}}</li>
+</sc-for>
+</ul>
+</div>
+</sc-if>
+</div>
+<div style="flex: 1 1 0; padding-right: {{pop.cpr}}px">
+<div style="margin-top: {{pop.cm}}px; padding-top: 14px; border-top: 1px solid #E4E0D5; font-size: 13px; line-height: 19px; color: #5A6270">{{figCap}}</div>
+<button onClick="{{ pick.intro }}" style="position: {{pop.bpos}}; right: 28px; top: 28px; margin-top: 20px; min-height: 40px; padding: 0 18px; font: inherit; font-size: 14px; font-weight: 600; color: #1B2230; background: #F3F1EA; border: 1px solid #D3CFC3; border-radius: 10px; cursor: pointer">Close</button>
+</div>
+</div>
+<sc-if value="{{hasFig}}" hint-placeholder-val="{{ true }}">
+<img src="{{figSrc}}" alt="{{d.title}}, real data" style="display: block; flex: 0 0 auto; width: {{pop.iw}}px; height: {{pop.ih}}px; background: #FBFAF6; border: 1px solid #E4E0D5; border-radius: 12px">
+</sc-if>
+<sc-if value="{{hasBelow}}" hint-placeholder-val="{{ false }}">
+<div style="width: {{pop.iw}}px; box-sizing: border-box; margin-top: -4px; padding: 14px 18px 16px; background: #F2F7F8; border: 1px solid #D5E5E9; border-radius: 12px">
+<div style="font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 700; color: #2B7F91">{{below.kicker}}</div>
+<div style="margin-top: 6px; display: grid; grid-template-columns: 1fr 1fr 1fr; column-gap: 22px; row-gap: 10px; font-size: 13px; line-height: 18px; color: #3A4250">
+<sc-for list="{{below.items}}" as="it" hint-placeholder-count="6">
+<div><b style="color: #1B2230">{{it.n}}</b> {{it.t}}</div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+</div>
+</template>
+<script>
+(function () {
+  const HOLE = /\{\{\s*([^}]*?)\s*\}\}/g;
+  const ONE = /^\s*\{\{\s*([^}]*?)\s*\}\}\s*$/;
+  function look(scope, path) {
+    if (path === "true") return true;
+    if (path === "false") return false;
+    let v = scope;
+    for (const k of path.split(".")) { if (v == null) return undefined; v = v[k]; }
+    return v;
+  }
+  function interp(str, scope) {
+    return str.replace(HOLE, (_, p) => { const v = look(scope, p); return v == null ? "" : String(v); });
+  }
+  function walk(node, scope, out) {
+    if (node.nodeType === 3) {
+      const t = node.nodeValue;
+      out.appendChild(document.createTextNode(t.indexOf("{{") >= 0 ? interp(t, scope) : t));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const name = node.localName;
+    if (name === "sc-if") {
+      const m = ONE.exec(node.getAttribute("value") || "");
+      if (m && look(scope, m[1])) for (const c of node.childNodes) walk(c, scope, out);
+      return;
+    }
+    if (name === "sc-for") {
+      const m = ONE.exec(node.getAttribute("list") || "");
+      const list = (m && look(scope, m[1])) || [];
+      const as = node.getAttribute("as") || "it";
+      list.forEach((item, i) => {
+        const s = Object.create(scope); s[as] = item; s.$index = i;
+        for (const c of node.childNodes) walk(c, s, out);
+      });
+      return;
+    }
+    const el = node.cloneNode(false);
+    for (const a of Array.from(node.attributes)) {
+      if (a.name.startsWith("hint-")) { el.removeAttribute(a.name); continue; }
+      if (a.value.indexOf("{{") < 0) continue;
+      const m = ONE.exec(a.value);
+      if (a.name.startsWith("on") && m) {
+        el.removeAttribute(a.name);
+        const fn = look(scope, m[1]);
+        if (typeof fn === "function") el.addEventListener(a.name.slice(2), fn);
+        continue;
+      }
+      el.setAttribute(a.name, interp(a.value, scope));
+    }
+    const kids = node.localName === "template" ? node.content.childNodes : node.childNodes;
+    for (const c of kids) walk(c, scope, el);
+    out.appendChild(el);
+  }
+  class DCLogic {
+    constructor() { this.state = {}; this.props = {}; }
+    setState(p) {
+      const prev = this.state;
+      this.state = Object.assign({}, this.state, typeof p === "function" ? p(prev) : p);
+      this.__render();
+      if (this.componentDidUpdate) this.componentDidUpdate(this.props, prev);
+    }
+  }
+  window.DCLogic = DCLogic;
+  window.__dcMount = function (Comp, tplEl, root) {
+    const c = new Comp();
+    c.__render = function () {
+      const frag = document.createDocumentFragment();
+      const scope = c.renderVals();
+      for (const n of tplEl.content.childNodes) walk(n, scope, frag);
+      root.replaceChildren(frag);
+    };
+    c.__render();
+    if (c.componentDidMount) c.componentDidMount();
+  };
+})();
+</script>
+<script>
+
+// id: [layer, content offset when expanded, left, width, height]
+const GEO = {
+  overture: [1, 0, 234, 200, 112], ae: [1, 0, 474, 200, 112], s2: [1, 0, 714, 200, 112], ghsl: [1, 0, 1194, 200, 112],
+  grid: [2, 0, 234, 440, 120], overlay: [2, 0, 1194, 200, 120],
+  balance: [3, 0, 234, 440, 128],
+  f_centre: [4, 0, 234, 200, 128], f_rings: [4, 0, 474, 200, 128], f_s2: [4, 0, 714, 200, 128], table: [4, 212 - 20, 234, 680, 96],
+  fp_s2: [4, 0, 954, 200, 128], fp_table: [4, 212 - 20, 954, 200, 96],
+  twoway: [5, 0, 234, 320, 168], threeway: [5, 0, 594, 320, 168], fp_task: [5, 0, 954, 200, 168],
+  header: [6, 0, 234, 920, 96], vit: [6, 160, 234, 200, 144], centre: [6, 160, 474, 200, 144], side: [6, 160, 714, 200, 144], head: [6, 368, 234, 920, 96], fp_model: [6, 160, 954, 200, 144],
+  train: [7, 0, 234, 320, 232], loco: [7, 0, 594, 320, 120], cohort: [7, 168, 694, 220, 64], fp_train: [7, 0, 954, 200, 120],
+  ft_train: [8, 0, 594, 560, 104], ft_loro: [8, 134, 594, 560, 72],
+  oof: [9, 0, 234, 320, 136], ft_eval: [9, 0, 594, 260, 136], zs_eval: [9, 0, 894, 260, 136], ghslbase: [9, 0, 1194, 200, 136],
+  us_pf: [10, 136, 234, 124, 300], in_pf_zs: [10, 190, 390, 190, 94], af_pf_zs: [10, 190, 588, 190, 94], in_pf_ft: [10, 326, 390, 190, 94], af_pf_ft: [10, 326, 588, 190, 94],
+  us_bk: [10, 136, 834, 124, 300], in_bk_zs: [10, 190, 990, 190, 94], af_bk_zs: [10, 190, 1188, 190, 94], in_bk_ft: [10, 326, 990, 190, 94], af_bk_ft: [10, 326, 1188, 190, 94]
+};
+const REGIME = { us_pf: "pf", in_pf_zs: "pf", af_pf_zs: "pf", in_pf_ft: "pf", af_pf_ft: "pf", us_bk: "bk", in_bk_zs: "bk", af_bk_zs: "bk", in_bk_ft: "bk", af_bk_ft: "bk" };
+// layers: expanded content height, collapsed content height; ids still visible when collapsed
+const LAYERS = {
+  1: { ex: 112, co: 56, keep: [], n: 4 }, 2: { ex: 120, co: 56, keep: [], n: 2 }, 3: { ex: 128, co: 128, keep: null, n: 0 },
+  4: { ex: 288, co: 96, keep: ["table", "fp_table"], n: 4 }, 5: { ex: 168, co: 56, keep: [], n: 3 },
+  6: { ex: 464, co: 96, keep: ["header"], n: 5 }, 7: { ex: 232, co: 232, keep: null, n: 0 }, 8: { ex: 214, co: 214, keep: null, n: 0 },
+  9: { ex: 156, co: 56, keep: [], n: 4 }, 10: { ex: 436, co: 112, keep: null, n: 0 }
+};
+const COLLAPSIBLE = [1, 2, 4, 5, 6, 9];
+const IMGSZ = {"loco": [788, 390], "cohort": [788, 459], "overture": [788, 740], "ae": [788, 409], "s2": [788, 409], "ghsl": [788, 409], "grid": [788, 500], "overlay": [788, 459], "balance": [788, 740], "f_centre": [788, 469], "f_rings": [788, 469], "f_s2": [1089, 443], "table": [788, 440], "twoway": [788, 660], "threeway": [788, 660], "header": [788, 390], "vit": [788, 420], "centre": [788, 330], "side": [788, 330], "head": [788, 290], "train": [788, 466], "oof": [788, 260], "ghslbase": [788, 400], "metrics": [788, 430], "fp_s2": [1089, 443], "fp_table": [788, 560], "fp_task": [788, 390], "fp_model": [788, 430], "fp_train": [788, 390], "in_pf_zs": [788, 560], "in_pf_ft": [788, 560], "in_bk_zs": [788, 540], "in_bk_ft": [788, 540], "af_pf_zs": [788, 720], "af_bk_zs": [788, 700], "us_pf": [788, 560], "us_bk": [788, 540], "af_pf_ft": [788, 720], "af_bk_ft": [788, 700]};  // figure pixel sizes
+const FIG_MAX_W = 790, FIG_MAX_H = 540, TEXT_COL = 300;
+const CV = {"l2": {"in_pf_zs": {"ae": "0.344 · 0.584", "ol": "0.259 · 0.703"}, "af_pf_zs": {"ae": "0.311 · 0.630", "ol": "0.220 · 0.807"}, "in_pf_ft": {"ae": "0.242 · 0.713", "ol": "0.192 · 0.816"}, "af_pf_ft": {"ae": "0.206 · 0.738", "ol": "0.165 · 0.809"}, "in_bk_zs": {"ae": "MAE 0.313 · F1 0.664", "ol": ""}, "af_bk_zs": {"ae": "MAE 0.281 · F1 0.713", "ol": ""}, "in_bk_ft": {"ae": "MAE 0.181 · F1 0.768", "ol": ""}, "af_bk_ft": {"ae": "MAE 0.122 · F1 0.838", "ol": ""}}, "l1": {"in_pf_zs": {"ae": "0.349 · 0.491", "ol": "0.221 · 0.789"}, "af_pf_zs": {"ae": "0.286 · 0.685", "ol": "0.192 · 0.794"}, "in_pf_ft": {"ae": "0.243 · 0.679", "ol": "0.179 · 0.814"}, "af_pf_ft": {"ae": "0.200 · 0.741", "ol": "0.153 · 0.832"}, "in_bk_zs": {"ae": "MAE 0.335 · F1 0.571", "ol": ""}, "af_bk_zs": {"ae": "MAE 0.286 · F1 0.740", "ol": ""}, "in_bk_ft": {"ae": "MAE 0.169 · F1 0.766", "ol": ""}, "af_bk_ft": {"ae": "MAE 0.120 · F1 0.838", "ol": ""}}};
+const POOL_L1 = {"in_pf_zs": {"n": "1,190,721 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#6A3FA0", "mae": "0.349", "f1": "0.491", "mw": 400, "fw": 400}, {"name": "OlmoEarth", "c": "#CC9A00", "mae": "0.221", "f1": "0.789", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.254", "f1": "0.613", "mw": 400, "fw": 400}]}, "af_pf_zs": {"n": "1,290,274 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#6A3FA0", "mae": "0.286", "f1": "0.685", "mw": 400, "fw": 400}, {"name": "OlmoEarth", "c": "#CC9A00", "mae": "0.192", "f1": "0.794", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.226", "f1": "0.672", "mw": 400, "fw": 400}]}, "in_pf_ft": {"n": "1,190,721 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#BF4A1A", "mae": "0.243", "f1": "0.679", "mw": 400, "fw": 400}, {"name": "OlmoEarth", "c": "#CC9A00", "mae": "0.179", "f1": "0.814", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.254", "f1": "0.613", "mw": 400, "fw": 400}]}, "af_pf_ft": {"n": "1,290,274 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#BF4A1A", "mae": "0.200", "f1": "0.741", "mw": 400, "fw": 400}, {"name": "OlmoEarth", "c": "#CC9A00", "mae": "0.153", "f1": "0.832", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.226", "f1": "0.672", "mw": 400, "fw": 400}]}, "in_bk_zs": {"n": "1,190,721 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#6A3FA0", "mae": "0.335", "f1": "0.571", "mw": 400, "fw": 400}, {"name": "GHSL", "c": "#00897B", "mae": "0.254", "f1": "0.613", "mw": 700, "fw": 700}]}, "af_bk_zs": {"n": "1,290,274 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#6A3FA0", "mae": "0.286", "f1": "0.740", "mw": 400, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.226", "f1": "0.672", "mw": 700, "fw": 400}]}, "in_bk_ft": {"n": "1,190,721 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#BF4A1A", "mae": "0.169", "f1": "0.766", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.254", "f1": "0.613", "mw": 400, "fw": 400}]}, "af_bk_ft": {"n": "1,290,274 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#BF4A1A", "mae": "0.120", "f1": "0.838", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.226", "f1": "0.672", "mw": 400, "fw": 400}]}};
+const IMG_L1 = {"in_pf_zs": "img/bdbaf001b4f54a5ea920b8b02ded8aea.jpg", "af_pf_zs": "img/ffbf16b9a17c934f889fe215e1bccded.jpg", "in_pf_ft": "img/7912ca3bb00880138cc433cb7c18fd40.jpg", "af_pf_ft": "img/9133e4a5cfaeaa8a69c1bbced2017124.jpg", "in_bk_zs": "img/e0c1182986ca62490ecc97f9cce54dd7.jpg", "af_bk_zs": "img/4bbb849cba1a8c0a0b53e94653543d3c.jpg", "in_bk_ft": "img/44382e0b6ace415cb24a203cf0b713b9.jpg", "af_bk_ft": "img/8f7936e485c5f45301c14948345a6754.jpg"};
+const FIRST_BAND = 136, BAND_PAD = 20, BAND_GAP = 24;
+
+const FT = "#BF4A1A";
+const MUTED = "#5A6270", TEAL = "#0B6B66", BLUE = "#2F55B8", PURPLE = "#6A3FA0", GREEN = "#1F6F43", ROSE = "#B03A5B";
+
+const DATA = {
+  intro: {
+    kicker: "Overview", color: MUTED, title: "US tile-level pipeline, leave-one-region-out only",
+    summary: "Click any block to see what the code does and what the audit found. Scope: the 10 US metros at tile level, 2-way and 3-way. Footprint-level runs and the US to India transfer (leave-one-country-out) are left out.",
+    bullets: [
+      "Each tinted band is one layer. Use the button under a layer's name, or Collapse all, to fold its sub-blocks away and read the overall flow first.",
+      "Solid arrows carry data toward the model. The dashed teal arrow is the GHSL baseline: it is scored on the same tiles but is never a model input.",
+      "An amber audit line on a block marks a finding. All of them are listed on the Audit artboard.",
+      "Counts come from the 2026-12-02 US preprocessing run: 1,731,747 tiles, 577,249 per class.",
+      "Code is in src/ae_landuse: fetch/, preprocessing/, ghsl/, training/. Entry points: ae-landuse fetch, preprocess, ghsl, train."
+    ],
+    audit: []
+  },
+  overture: {
+    kicker: "1 · Data collection", color: TEAL, title: "Overture building footprints",
+    summary: "Building outlines with use tags; they give every tile its residential / non-residential label.",
+    bullets: [
+      "Query: bounding-box overlap with the metro box plus a 0.003° margin. Stores id, class, subtype, WKT, centroid and a centroid_in_box flag.",
+      "Ten boxes in config.US_REGIONS, Atlanta_SE to Seattle_NW. San Francisco uses the wide box SF_W.",
+      "map_overture_class: house, detached, apartments and similar give res; school, retail, industrial and similar give nres; a null class or an ambiguous one (garage, shed, carport) is unknown.",
+      "Release pinned to 2026-10-21.0 in config.py."
+    ],
+    audit: [{ sev: "Medium", text: "Footprints are a 2026 release; S2 and GHSL are 2018 and AlphaEarth is 2024. A building built after 2018 looks like empty land to GHSL, which handicaps the baseline." }]
+  },
+  ae: {
+    kicker: "1 · Data collection", color: TEAL, title: "AlphaEarth 2024 embeddings",
+    summary: "AlphaEarth 2024 satellite embeddings: 64 numbers describing each 10 m pixel.",
+    bullets: [
+      "Raster in the UTM zone of the metro centre, bounding box plus a 300 m margin, nodata = −128.",
+      "Dequantise: (v / 127.5)² · sign(v) gives a float in [−1, 1]. fetch/alphaearth.py does it on CPU, training/dataset.py on GPU.",
+      "The same raster feeds the centre vector, the rings and the ViT patch.",
+      "ae-landuse fetch --sources overture,ae,s2 is resumable and skips files already on disk."
+    ],
+    audit: [{ sev: "Medium", text: "AlphaEarth is the 2024 embedding and S2 is Jun–Sep 2018, yet both describe the same label. The model mixes two years of imagery, so say so next to any result." }]
+  },
+  s2: {
+    kicker: "1 · Data collection", color: TEAL, title: "Sentinel-2 L2A mosaic",
+    summary: "A low-cloud summer 2018 Sentinel-2 image (blue, green, red, near-infrared) of each metro.",
+    bullets: [
+      "Window 2018-06-01 to 2018-09-30, cloud cover under 20%.",
+      "Scenes are ranked by cloud % + nodata %. The best 2 per MGRS tile are kept (at least 12 scenes) and the first valid pixel wins in the merge.",
+      "Only COG assets are used, so anonymous reads work.",
+      "Checked on disk: the S2 and AlphaEarth rasters share the same UTM EPSG for all 10 metros."
+    ],
+    audit: [
+      { sev: "Medium", text: "2018 optical next to a 2024 embedding, see AlphaEarth." },
+      { sev: "Low", text: "TileS2Extractor indexes the mosaic with AlphaEarth-grid coordinates and never asserts that the two CRSs match. It holds today, but a metro on a UTM zone boundary would misalign silently." }
+    ]
+  },
+  ghsl: {
+    kicker: "1 · Data collection", color: TEAL, title: "GHSL built-up surface",
+    summary: "The global GHSL built-up map, used only as the baseline to beat.",
+    bullets: [
+      "raw_to_soft: built % / 100 goes to pr when the NRES flag is 0 and to pn when it is 1; 255 is nodata.",
+      "25 BUILT-S and 25 NRES tiles must be present in equal numbers; DualGHSLMosaic.open checks.",
+      "SMODTagger maps coordinates to L2 codes and an L1 urban / semi-urban / rural tag. It is used for breakdowns, not for training."
+    ],
+    audit: [{ sev: "Low", text: "ae-landuse fetch only handles overture, ae and s2. GHSL tiles are placed by hand, so a fresh checkout cannot rebuild the baseline." }]
+  },
+  grid: {
+    kicker: "2 · Sample points on Overture", color: BLUE, title: "10 m sample points on Overture buildings",
+    summary: "Overture is the base: one point every 10 m on each labelled building, labelled with its residential / non-residential cover.",
+    defn: { kicker: "Cell definition", title: "AlphaEarth 10 m UTM cell", items: [
+      { t: "The cell is the fixed 10 m UTM pixel of AlphaEarth, laid directly over the Overture building footprints." },
+      { t: "Ground truth is the area share of each class inside the cell: residential + non-residential + empty = 100%." },
+      { t: "Class rule: empty when residential + non-residential cover is under 15%, otherwise the larger share." },
+      { t: "A building cell enters the dataset when its centre falls inside a kept footprint and it touches no footprint of unknown use." },
+      { t: "Empty cells for the 3-way task are sampled separately, under the same 15% and no-unknown rules." }
+    ] },
+    bullets: [
+      "tr / tn = area of the 10×10 m cell covered by the union of res / nres footprints, divided by 100 (STRtree + shapely).",
+      "tc = empty if tr + tn < 0.15, else res when tr ≥ tn, else nres.",
+      "scope: tiles touching any unknown-class footprint are dropped, and so are tiles with tc = empty. Tiles are pure, but the sample only covers buildings Overture has tagged.",
+      "Per metro it returns the tiles (utm_x, utm_y, bidx, tr, tn, tc), the buildings table and a building-id raster."
+    ],
+    audit: []
+  },
+  overlay: {
+    kicker: "2 · Sample points on Overture", color: TEAL, title: "GHSL read at the same points",
+    summary: "Each Overture point takes the residential / non-residential share of the GHSL pixel under it, the same way it takes its AlphaEarth values.",
+    bullets: [
+      "Tile centre (UTM) to Mollweide ESRI:54009, nearest pixel of BUILT-S and NRES, gives (pr, pn).",
+      "Both grids are 10 m but not aligned, so the sampled pixel can sit up to a pixel away from the true cell.",
+      "Tiles where GHSL is nodata are dropped before scoring.",
+      "US 2-way run: 1,154,498 of 1,154,498 balanced tiles had GHSL values (100% coverage)."
+    ],
+    audit: [{ sev: "Low", text: "The scorer drops nodata tiles silently and never logs coverage. The balanced_eval rule is to report coverage and never shrink n. No impact in the US run." }]
+  },
+  balance: {
+    kicker: "3 · Tile-level balance", color: PURPLE, title: "1 : 1 balance per metro",
+    summary: "Equal numbers of residential and non-residential tiles in every metro.",
+    bullets: [
+      "_balance_one_to_one keeps n = min(#res, #nres) random tiles of each class (seed 42) and sets bal = True on them.",
+      "Other strategies in sampler.py: area_balance (balance building area first, then tiles) and country_tile_balance (pool the metros, then balance).",
+      "Result: 577,249 tiles per class, 1,154,498 for 2-way. 3-way rows per metro: LA_W 435,069 · Denver_W 250,848 · Houston_S 172,140 · NYC_NE 162,138 · Phoenix_SW 144,432 · Boston_NE 138,951 · Chicago_MW 138,501 · Atlanta_SE 114,168 · SF_W 99,183 · Seattle_NW 76,317.",
+      "Balanced inside each metro, not across them, and the held-out test set is balanced too, so prevalence is 50 / 50 by construction."
+    ],
+    audit: [{ sev: "Medium", text: "Pooled metrics are tile-weighted: LA_W is 25% of the rows, Denver_W 14%, Seattle_NW 4%. Report the mean over metros next to the pooled number." }]
+  },
+  f_centre: {
+    kicker: "4 · Preprocessing and features", color: GREEN, title: "AlphaEarth centre value, 64 features",
+    summary: "The 64 AlphaEarth numbers at the point, shown for one example building.",
+    bullets: [
+      "Read from the raw int8 cube at row = (origin_y − utm_y) // 10, col = (utm_x − origin_x) // 10, then dequantised.",
+      "Stored as A00–A63. The trainer z-scores it with training-fold statistics only."
+    ],
+    audit: []
+  },
+  f_rings: {
+    kicker: "4 · Preprocessing and features", color: GREEN, title: "AlphaEarth rings, 384 features",
+    summary: "AlphaEarth mean and spread in three rings around the point, shown for one example building.",
+    bullets: [
+      "Annuli (0, 50], (50, 100], (100, 200] m give 3 rings × (mean, std) × 64 bands = 384 columns, from r50_mean_A00 to r200_std_A63.",
+      "extract_from_raw replaces 384 FFT convolutions with disc-minus-disc row prefix sums. The code asserts that the decomposition rebuilds each ring kernel exactly, and this is what keeps 60×60 km rasters in memory.",
+      "Zero padding outside the raster, with pixel counts, matches the FFT result. The 300 m raster margin keeps US tiles clear of the edge.",
+      "--no-rings turns it off and the side vector shrinks from 394 to 10."
+    ],
+    audit: []
+  },
+  f_s2: {
+    kicker: "4 · Preprocessing and features", color: GREEN, title: "Sentinel-2 tile features, 10 values",
+    summary: "Sentinel-2 colour, greenness and texture at the point, shown for one example building.",
+    bullets: [
+      "Centre pixel (7): blue, green, red, NIR, brightness, blue dominance, NDVI.",
+      "5×5 window, 50 m (3): mean brightness, NDVI, luminance contrast (standard deviation).",
+      "A pixel with B, G and R all ≤ 0 is nodata and becomes NaN. Windows need at least 4 valid pixels."
+    ],
+    audit: [{ sev: "Low", text: "The trainer replaces NaN with 0 before z-scoring, so a nodata tile gets raw reflectance 0 (far below the mean) and no missing flag. How many tiles are affected has not been measured." }]
+  },
+  table: {
+    kicker: "4 · Preprocessing and features", color: GREEN, title: "Per-metro feature table",
+    summary: "One table per metro with every tile's labels and features.",
+    bullets: [
+      "Columns: region, utm_x, utm_y, bidx, tr, tn, tc, bal, then A00–A63, 384 ring columns and 10 S2 columns.",
+      "Existing checkpoints are reused unless --force, so an interrupted run resumes.",
+      "For 3-way, EmptyTileSampler rows are appended before features are computed, so empties get identical features.",
+      "Active US run: pipeline_data/preprocessed/preprocess_tile_3way_tile_balance/latest, finished 2026-12-02 in 295 s."
+    ],
+    audit: []
+  },
+  twoway: {
+    kicker: "5 · Split into two tasks", color: ROSE, title: "2-way task",
+    summary: "Classify each tile as residential or non-residential.",
+    bullets: [
+      "Filter bal == True and tc in {res, nres}, applied at load time in ViTTrainer._load_dataset and GHSLPipeline.",
+      "1,154,498 tiles, 577,249 per class.",
+      "The target is still the soft pair (tr, tn). The class is read off as res if pr ≥ pn.",
+      "level = footprint is also 2-way only. It has its own branch, in the dashed lane to the right."
+    ],
+    audit: []
+  },
+  threeway: {
+    kicker: "5 · Split into two tasks", color: ROSE, title: "3-way task",
+    summary: "Adds a third class: empty land with no building.",
+    bullets: [
+      "EmptyTileSampler: random AlphaEarth-valid cells inside the metro box with tr + tn < 0.15 and no overlap with an unknown-class footprint. The count equals the number of res tiles, so the classes are 1 : 1 : 1.",
+      "1,731,747 tiles in total.",
+      "Still a 2-output regression. The class is empty if pr + pn < 0.15, otherwise res when pr ≥ pn. GHSL uses the same rule on its own (pr, pn).",
+      "level = footprint with task = 3way is rejected by PipelineConfig: empty tiles have no footprint mask, and masking only res / nres would leak the label."
+    ],
+    audit: [{ sev: "Medium", text: "Empty tiles come from anywhere in the box (water, parks, roads, bare land) while res / nres tiles are anchored on buildings. Empty is then easy to tell apart from context alone, and it is not a hard-negative test (yards and parking lots next to houses). Read 3-way F1 with that in mind." }]
+  },
+  header: {
+    kicker: "6 · ViT + S2 + rings model", color: BLUE, title: "One network for both tasks",
+    summary: "One network reads the AlphaEarth patch, the centre pixel and the extra features, and predicts both shares.",
+    bullets: [
+      "Inputs per tile: a 16×16 AlphaEarth patch, the 64-d AlphaEarth centre vector and the 394-d side vector.",
+      "2-way and 3-way share the architecture and the loss. They differ in which rows train it and in how the two outputs become classes.",
+      "TrainConfig defaults: emb 128, patch 4, depth 4, heads 4, dropout 0.1, pad 8 px.",
+      "At footprint level the mask channel marks the tile's own building and the side vector is 400-d (S2 16 + rings 384). See the footprint block."
+    ],
+    audit: []
+  },
+  vit: {
+    kicker: "6 · ViT + S2 + rings model", color: BLUE, title: "Vision transformer branch",
+    summary: "A small vision transformer over the 160 m AlphaEarth patch around the tile.",
+    bullets: [
+      "RasterPatchCache keeps the padded int8 AlphaEarth rasters on the GPU and gathers a 16×16 window (offsets −7 to +8 px) per tile, dequantised on the fly.",
+      "The input has 65 channels: 64 AlphaEarth + 1 mask (all ones at tile level).",
+      "Conv2d(65 to 128, kernel 4, stride 4) gives 16 tokens, plus a CLS token and learned positions. 4 pre-norm encoder layers, GELU, 4 heads. The CLS output (128-d, LayerNorm) goes to the head."
+    ],
+    audit: []
+  },
+  centre: {
+    kicker: "6 · ViT + S2 + rings model", color: BLUE, title: "AlphaEarth centre vector",
+    summary: "The tile's own AlphaEarth vector, passed straight to the head.",
+    bullets: [
+      "Late fusion: this vector is concatenated with the CLS token. It is not fed to the ViT.",
+      "Standardised with mean and std computed on the training fold only."
+    ],
+    audit: []
+  },
+  side: {
+    kicker: "6 · ViT + S2 + rings model", color: BLUE, title: "Side vector, 394 features",
+    summary: "Sentinel-2 and ring features, passed straight to the head.",
+    bullets: [
+      "PipelineConfig.side_columns = S2_TILE_COLS + RING_COLS.",
+      "NaN to 0, then z-score with training-fold statistics.",
+      "Without rings the vector has 10 entries."
+    ],
+    audit: [{ sev: "Low", text: "NaN becomes 0 before standardising, see S2 tile features." }]
+  },
+  head: {
+    kicker: "6 · ViT + S2 + rings model", color: BLUE, title: "Fusion head",
+    summary: "Combines the three inputs into the predicted residential and non-residential shares.",
+    bullets: [
+      "586 = 128 (ViT CLS) + 64 (AlphaEarth centre) + 394 (side), then Linear 256, GELU, Dropout 0.1, Linear 2. At footprint level the side vector is 400, so 592.",
+      "The output (pr, pn) is clipped to [0, 1] before scoring and class assignment.",
+      "Loss: MSE against the soft targets (tr, tn). There is no classification loss and no separate head for empty."
+    ],
+    audit: []
+  },
+  train: {
+    kicker: "7 · Training · leave one region out", color: PURPLE, title: "Leave-one-city-out training",
+    summary: "One model per held-out city, trained on the other cities of the same country. Shown in detail for the USA; India and Africa use the same loop.",
+    bullets: [
+      "Fold k holds out city k and trains on the balanced tiles of the other cities in the same country: 9 in the USA and India, 16 in Africa.",
+      "Normalisation statistics come from the training fold only.",
+      "USA settings: AdamW lr 3e-4, weight decay 1e-4, batch 256, 3 epochs, MSE, seed 42. There is no validation set and no early stopping: the final-epoch weights score the held-out metro.",
+      "Folds are sharded round-robin over the visible GPUs (spawn, one process each). Every epoch writes last.pt and best.pt atomically, and a DONE file marks a finished fold.",
+      "Held-out tiles are predicted in batches of 2048 and clipped to [0, 1]."
+    ],
+    audit: [{ sev: "Low", text: "ViTTrainer and train_full are two separate loops. leave-one-region-out has no gradient clipping, does not restore the batch-order generator on resume and picks best.pt by train MSE (it is not used for scoring). train_full clips at 1.0 and early-stops on a target split. Do not compare numbers across the two without saying so." }]
+  },
+  oof: {
+    kicker: "9 · Evaluation", color: TEAL, title: "Held-out metro predictions (USA)",
+    summary: "Every US metro scored by the model that never saw it.",
+    bullets: [
+      "Every metro is scored by the model that never saw it. No fold trains on data from its own metro.",
+      "Outputs: oof_preds.parquet, per_city.csv and the pooled metrics in the run's DONE record.",
+      "The leave-one-country-out branch (US to India and Africa) is scored separately on frozen target cohorts; see the block next to this one."
+    ],
+    audit: [
+      { sev: "Medium", text: "Unlike the target-transfer cohorts (sha256 digest, frozen val and test IDs), the US leave-one-region-out holdout is only seed-deterministic. A different Overture release, class map or seed reshuffles the test tiles. Freeze the bal IDs with a digest and write a named protocol note." },
+      { sev: "Medium", text: "No clean-pipeline ViT leave-one-region-out run exists yet (no vit_tile_* output). Only legacy numbers sit in EXPERIMENTS.md, so the US headline cannot be reproduced from this code today." }
+    ]
+  },
+  loco: {
+    kicker: "7 · Training · leave one country out", color: PURPLE, title: "Train on the US, transfer to India and Africa",
+    summary: "One tile-level model trained on all US metros and applied to India and Africa.",
+    bullets: [
+      "ae-landuse train-full --level tile --target-cohort target_IND_v1 --gpus 8 --batch-size 256. Same network and loss as leave-one-region-out.",
+      "Differences from the leave-one-region-out loop: DDP over 8 GPUs, gradient clipping at 1.0, RNG state restored on resume, and early stopping.",
+      "Selection score = macro F1 − soft MAE on India val. Patience 3, min_delta 1e-3, 2 to 30 epochs. Run US_tile_v2_s2fix_ES_IND_v1: best epoch 3 (score 0.254), stopped after epoch 6.",
+      "India results are target-validated, because India val chose the epoch. Africa labels played no part in training or selection, so the Africa numbers are zero-shot.",
+      "A footprint-level run uses the same cohort and rule; see the footprint branch."
+    ],
+    audit: []
+  },
+  cohort: {
+    kicker: "7 · Training · leave one country out", color: PURPLE, title: "Fixed validation and test areas",
+    summary: "Fixed validation and test areas in India and Africa, shared by every model.",
+    bullets: [
+      "Eligible: bal == True, tc in {res, nres}, at least 250 m inside the region raster or chip (200 m rings + 80 m patch).",
+      "Blocks are ordered by blake2b(salt, region, block) and go to val until each region is about 20% val; the rest is test.",
+      "target_IND_v1: 10 cities, 1,488,814 tiles, val 298,093 (486 blocks), test 1,190,721 (2,050 blocks). Digest 387395551a72.",
+      "target_AFRICA_v1: 17 cities in Egypt, Ghana, Kenya, Nigeria and South Africa, 1,621,289 tiles, val 331,015 (1,196 blocks), test 1,290,274 (4,512 blocks). Digest 93be5a312df3. Fetched as 2 km chips.",
+      "Rebuilding must reproduce the sha256 digest, otherwise the build refuses. GHSL shares are frozen beside each cohort as baseline_ghsl_2way.parquet."
+    ],
+    audit: []
+  },
+  loco_eval: {
+    kicker: "8 · Evaluation · leave one country out", color: TEAL, title: "Tile-level model on India and Africa",
+    summary: "How the US-trained tile model does on held-out Indian and African cities.",
+    bullets: [
+      "India test, n = 1,190,721: ViT macro F1 0.584, soft MAE 0.344. GHSL 0.613 and 0.254.",
+      "Africa test, n = 1,290,274: ViT 0.630 and 0.311. GHSL 0.672 and 0.226. By country, ViT F1 runs from 0.558 (Nigeria) to 0.686 (Egypt).",
+      "GHSL beats the US-trained ViT on pooled MAE in both domains and on pooled F1 in both, but not in every city: ViT wins F1 in Chennai, Ahmedabad, Alexandria, Port Said and Bloemfontein.",
+      "A class offset tuned on val is reported as a secondary number (Africa F1 0.689, India 0.589). It is not the headline.",
+      "Outputs: target_eval/ and target_eval_AFRICA_v1/ in the run folder, with test_by_region, test_by_country and test_by_smod_l1 tables.",
+      "On the same tiles the footprint-level model scores F1 0.664 (India) and 0.713 (Africa); see the footprint branch."
+    ],
+    audit: []
+  },
+  fp_s2: {
+    kicker: "4 · Features · building level", color: GREEN, title: "Building Sentinel-2 features, 16 values",
+    summary: "Sentinel-2 colour and texture plus footprint shape of the whole building, shown for one example.",
+    below: { kicker: "Why each feature helps", items: [
+      { n: "Square and pixel count:", t: "how many usable Sentinel-2 pixels cover the building, so the model knows how far to trust the other values (fewer than 4 marks the building as unusable)." },
+      { n: "Blue, green, red, near-infrared:", t: "the average colour of the square around the building, the raw signal every other cue is built from." },
+      { n: "Brightness:", t: "mean of blue, green and red; the non-residential score counts brighter squares as more non-residential." },
+      { n: "Blue dominance:", t: "share of blue in the visible light; the score counts bluish squares as more non-residential." },
+      { n: "NDVI (greenness):", t: "near-infrared against red, telling vegetated surroundings from roofs and paving; not part of the score." },
+      { n: "Fine texture:", t: "spread of lightness from pixel to pixel; the score counts smooth squares as more non-residential." },
+      { n: "Coarse texture and ratio:", t: "spread of 20 m block averages and its ratio to fine texture; a high ratio means large uniform surfaces dominate, which the score counts as non-residential." },
+      { n: "Shape (footprint):", t: "area, size across and compactness from the Overture outline; the score counts larger and more compact footprints as more non-residential." },
+      { n: "Non-residential score:", t: "mean of the six cues above, a hand-built prior that the model can lean on or override." }
+    ] },
+    bullets: [
+      "Chip = the building's bounding box on the S2 grid. If it is under 8 px (80 m) on a side, a square of at least 16×16 px (160 m) centred on the building is read instead. Boundless reads fill with 0.",
+      "Spectral (7): chip-mean blue, green, red, NIR, brightness, blue dominance, NDVI. Texture (3): luminance σ over pixels and over 2×2 blocks, and their ratio. They are means over the whole chip, not only the pixels inside the polygon.",
+      "Shape (3) from the Overture polygon: area, equivalent diameter, compactness. Derived (3): a fuzzy nres score (mean of six clamped rules), chip pixel count and s2_ok.",
+      "NYC_NE: median chip 256 px (16×16), so most buildings use the 160 m fallback window. s2_ok = 1 on all 108,092 tiles.",
+      "Columns: config.S2_FOOTPRINT_COLS. Selected with ae-landuse preprocess --level footprint."
+    ],
+    audit: []
+  },
+  fp_table: {
+    kicker: "4 · Features · building level", color: GREEN, title: "Building-level table and building map",
+    summary: "The same tiles with building-level features, plus a map of which pixels belong to which building.",
+    bullets: [
+      "Same rows: 1,154,498 res + nres tiles (577,249 per class) from LabelBuilder and tile_balance. No empty tiles.",
+      "Columns: region, utm_x, utm_y, bidx, tr, tn, tc, bal, A00–A63, the 384 ring columns and the 16 footprint S2 columns.",
+      "<region>_bid.npy: the building-ID raster on the AlphaEarth grid (−1 = no labelled building), saved by run_region. Training reads it to build the mask channel.",
+      "Target cohorts: target-features --level footprint writes target_features/<cohort>__footprint. It copies AlphaEarth and rings from the tile-level tables and adds bidx, the 16 columns and building-ID rasters (one per chip for Africa). A target tile takes the building it overlaps most.",
+      "US run: pipeline_data/preprocessed/preprocess_footprint_2way_tile_balance/20261202_203742."
+    ],
+    audit: []
+  },
+  fp_task: {
+    kicker: "5 · Split · building level", color: ROSE, title: "Building level is 2-way only",
+    summary: "The building-level branch only separates residential from non-residential.",
+    bullets: [
+      "Reason given in config.py: empty tiles have no building polygon, so their mask would be all zeros. The mask alone would then give the empty class away.",
+      "The footprint branch therefore trains and scores res vs nres only: 1,154,498 US tiles, 50 / 50.",
+      "Each tile carries bidx: the building its centre falls in (US) or the one it overlaps most (target cohorts).",
+      "In the figure, the nearest 3-way empty tile sits 30 m from the res tile and would get an all-zero mask."
+    ],
+    audit: []
+  },
+  fp_model: {
+    kicker: "6 · Model · building level", color: BLUE, title: "Building-level inputs",
+    summary: "At building level the network looks only at the part of the patch covering the tile's building.",
+    bullets: [
+      "Mask channel: 1 on pixels of the tile's own building (bid == bidx), 0 elsewhere. RasterPatchCache builds it on the GPU from _bid.npy.",
+      "encode_grid average-pools the mask per 4×4 token. Tokens with no building pixel are key-padded out of attention. AlphaEarth values are not zeroed, so a kept token still sees the non-building pixels inside it.",
+      "In the figure, building 11441 (469 m²) keeps 3 of 16 tokens. At tile level all 16 are kept.",
+      "Side vector: 16 footprint S2 + 384 rings = 400 (side_dim in model.pt). Head input 128 + 64 + 400 = 592.",
+      "Loss (MSE on tr, tn), optimiser and training loops are the same as at tile level."
+    ],
+    audit: []
+  },
+  fp_train: {
+    kicker: "7 · Training · leave one country out building level", color: PURPLE, title: "Building-level model, US to India and Africa",
+    summary: "One building-level model trained on all US metros and applied to India and Africa.",
+    bullets: [
+      "ae-landuse train-full --level footprint --target-cohort target_IND_v1 --gpus 8 --batch-size 256. Default source: preprocess_footprint_2way_tile_balance.",
+      "Run US_footprint_ES_IND_v1: best epoch 1 (India val F1 0.644, MAE 0.318, score 0.326), stopped after epoch 4. The val score falls every epoch after the first while train MSE keeps dropping.",
+      "Registered as pipeline_data/models/us_footprint_2way_tile_balance (side_dim 400).",
+      "Same frozen cohorts and selection rule as the tile run, so the two are comparable. India is target-validated, Africa zero-shot.",
+      "No footprint-level leave-one-region-out run exists yet; ae-landuse train --level footprint supports it."
+    ],
+    audit: []
+  },
+  fp_eval: {
+    kicker: "8 · Evaluation · leave one country out building level", color: TEAL, title: "Building-level model on India and Africa",
+    summary: "How the US-trained building-level model does on the same Indian and African cities.",
+    bullets: [
+      "India test, n = 1,190,721: footprint ViT macro F1 0.664, soft MAE 0.313. Tile ViT 0.584 and 0.344. GHSL 0.613 and 0.254.",
+      "Africa test, n = 1,290,274: footprint 0.713 and 0.281. Tile 0.630 and 0.311. GHSL 0.672 and 0.226.",
+      "Footprint beats GHSL on pooled F1 in both domains and in 18 of 27 cities (tile model: 9). GHSL keeps the lower MAE in both domains and in 25 of 27 cities.",
+      "Africa by country, footprint F1: Nigeria 0.626 to Egypt 0.749. Weakest city: Kano, 0.35.",
+      "Footprint features need building polygons at inference time. Outputs: target_eval/ and target_eval_AFRICA_v1/ in the run folder."
+    ],
+    audit: []
+  },
+  ft_train: {
+    kicker: "8 · Fine-tuning", color: FT, title: "Fine-tune the US model on the target",
+    summary: "Stage 2: the US-trained model keeps training on a small labelled set from the target country, then is scored on its untouched test areas.",
+    bullets: [], audit: []
+  },
+  ft_loro: {
+    kicker: "8 · Fine-tuning · fine-tune set", color: FT, title: "Leave one city out",
+    summary: "Fine-tune on every target city but one, using balanced tiles from its validation areas, then test on the city left out; repeated for each city.",
+    bullets: [
+      "Each fold starts from the US-trained model (tile or building level) and is fine-tuned for a fixed 5 epochs on the other cities of the same country: 9 in India, 16 in Africa.",
+      "The held-out city is never seen during fine-tuning. It is scored once, by the fold that left it out."
+    ], audit: []
+  },
+  ft_eval: {
+    kicker: "9 · Evaluation · with fine-tuning", color: FT, title: "Fine-tuned model",
+    summary: "Each target city scored by the model fine-tuned without it, on the same tiles as the zero-shot model.",
+    bullets: [], audit: []
+  },
+  zs_eval: {
+    kicker: "9 · Evaluation · without fine-tuning", color: PURPLE, title: "Zero-shot US model",
+    summary: "The US-trained tile and building models applied to India and Africa as trained, with no target labels, on the same test areas.",
+    bullets: [], audit: []
+  },
+  ghslbase: {
+    kicker: "9 · Evaluation", color: TEAL, title: "GHSL baseline on the same tiles",
+    summary: "GHSL scored on exactly the same tiles as the model.",
+    bullets: [
+      "GHSL is a global product, so there are no folds. Say that on any results board.",
+      "US 2-way, clean pipeline: n = 1,154,498. Per-metro macro F1 runs from 0.710 (Boston_NE) to 0.907 (Denver_W). Soft-share MAE runs from 0.282 (Boston_NE) to 0.160 (Denver_W).",
+      "No clean US 3-way GHSL run exists yet."
+    ],
+    audit: [{ sev: "Low", text: "Coverage is not logged. It was 100% here, and the code path would hide a drop." }]
+  },
+  us_pf: {
+    pool: {"n": "929,141 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#6A3FA0", "mae": "0.199", "f1": "0.835", "mw": 400, "fw": 400}, {"name": "OlmoEarth", "c": "#CC9A00", "mae": "0.158", "f1": "0.877", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.215", "f1": "0.821", "mw": 400, "fw": 400}]},
+    kicker: "10 · Metrics · polygon-free", color: MUTED, title: "Within country: USA",
+    summary: "Each of the 10 US metros scored by the polygon-free model trained on the other nine, once with AlphaEarth and once with OlmoEarth embeddings, against GHSL on the same cells.",
+    defn: { kicker: "AlphaEarth vs OlmoEarth", title: "", items: [
+      { t: "Everything except the embedding is identical: same tiles, labels, Sentinel-2 features, model and training." },
+      { t: "OlmoEarth uses the first 64 of its 128 dimensions, from its 2024 annual product, on the AlphaEarth grid." },
+      { n: "Soft MAE:", t: "OlmoEarth is best of the three in all 10 metros (pooled 0.158, against 0.199 and 0.215)." },
+      { n: "Macro F1:", t: "OlmoEarth is best in 8 of 10 metros; GHSL is ahead in Denver and San Francisco." }
+    ] },
+    bullets: [], audit: []
+  },
+  us_bk: {
+    pool: {"n": "929,141 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#6A3FA0", "mae": "0.171", "f1": "0.861", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.215", "f1": "0.821", "mw": 400, "fw": 400}]},
+    kicker: "10 · Metrics · polygon known", color: MUTED, title: "Within country: USA",
+    summary: "Each of the 10 US metros scored by the building-level model trained on the other nine, against GHSL on the same cells.",
+    bullets: [], audit: []
+  },
+  in_pf_zs: {
+    pool: {"n": "1,190,721 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#6A3FA0", "mae": "0.344", "f1": "0.584", "mw": 400, "fw": 400}, {"name": "OlmoEarth", "c": "#CC9A00", "mae": "0.259", "f1": "0.703", "mw": 400, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.254", "f1": "0.613", "mw": 700, "fw": 400}]},
+    kicker: "10 · Metrics · polygon-free", color: PURPLE, title: "India, zero-shot",
+    summary: "The US model applied to India with no Indian labels, once with AlphaEarth and once with OlmoEarth embeddings, against GHSL on the same cells. One row per city.",
+    defn: { kicker: "AlphaEarth vs OlmoEarth", title: "", items: [
+      { n: "Against AlphaEarth:", t: "OlmoEarth is better in all 10 cities, on both soft MAE and macro F1." },
+      { n: "Against GHSL:", t: "OlmoEarth wins macro F1 in 9 of 10 cities (pooled 0.703 vs 0.613); soft MAE is about level (0.259 vs 0.254), 5 cities each." }
+    ] },
+    bullets: [], audit: []
+  },
+  in_pf_ft: {
+    pool: {"n": "1,190,721 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#BF4A1A", "mae": "0.242", "f1": "0.713", "mw": 400, "fw": 400}, {"name": "OlmoEarth", "c": "#CC9A00", "mae": "0.192", "f1": "0.816", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.254", "f1": "0.613", "mw": 400, "fw": 400}]},
+    kicker: "10 · Metrics · polygon-free", color: FT, title: "India, fine-tuned",
+    summary: "Each Indian city scored by the model fine-tuned on the other nine, once with AlphaEarth and once with OlmoEarth embeddings, against GHSL on the same cells.",
+    defn: { kicker: "AlphaEarth vs OlmoEarth", title: "", items: [
+      { t: "Same fine-tuning for both: each starts from its own US model and uses the same frozen tile sets, loss, epochs and learning rate." },
+      { n: "Against AlphaEarth:", t: "OlmoEarth is better in all 10 cities, on both soft MAE and macro F1." },
+      { n: "Against GHSL:", t: "OlmoEarth is better in all 10 cities, on both metrics." },
+      { n: "Gain from fine-tuning:", t: "OlmoEarth goes from 0.259 · 0.703 zero-shot to 0.192 · 0.816." }
+    ] },
+    bullets: [], audit: []
+  },
+  in_bk_zs: {
+    pool: {"n": "1,190,721 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#6A3FA0", "mae": "0.313", "f1": "0.664", "mw": 400, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.254", "f1": "0.613", "mw": 700, "fw": 400}]},
+    kicker: "10 · Metrics · polygon known", color: PURPLE, title: "India, zero-shot",
+    summary: "The US building-level model applied to India with no Indian labels, against GHSL on the same cells. One row per city.",
+    bullets: [], audit: []
+  },
+  in_bk_ft: {
+    pool: {"n": "1,190,721 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#BF4A1A", "mae": "0.181", "f1": "0.768", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.254", "f1": "0.613", "mw": 400, "fw": 400}]},
+    kicker: "10 · Metrics · polygon known", color: FT, title: "India, fine-tuned",
+    summary: "Each Indian city scored by the building-level model fine-tuned on the other nine, against GHSL on the same cells.",
+    bullets: [], audit: []
+  },
+  af_pf_zs: {
+    pool: {"n": "1,290,274 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#6A3FA0", "mae": "0.311", "f1": "0.630", "mw": 400, "fw": 400}, {"name": "OlmoEarth", "c": "#CC9A00", "mae": "0.220", "f1": "0.807", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.226", "f1": "0.672", "mw": 400, "fw": 400}]},
+    kicker: "10 · Metrics · polygon-free", color: PURPLE, title: "Africa, zero-shot",
+    summary: "The US model applied to 17 African cities with no African labels, once with AlphaEarth and once with OlmoEarth embeddings, against GHSL on the same cells. One row per city.",
+    defn: { kicker: "AlphaEarth vs OlmoEarth", title: "", items: [
+      { n: "Against AlphaEarth:", t: "OlmoEarth is better in 15 of 17 cities on soft MAE and 14 of 17 on macro F1." },
+      { n: "Against GHSL:", t: "OlmoEarth wins macro F1 in 12 of 17 cities (pooled 0.807 vs 0.672) and soft MAE in 9 of 17 (pooled 0.220 vs 0.226)." }
+    ] },
+    bullets: [], audit: []
+  },
+  af_pf_ft: {
+    pool: {"n": "1,290,274 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#BF4A1A", "mae": "0.206", "f1": "0.738", "mw": 400, "fw": 400}, {"name": "OlmoEarth", "c": "#CC9A00", "mae": "0.165", "f1": "0.809", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.226", "f1": "0.672", "mw": 400, "fw": 400}]},
+    kicker: "10 · Metrics · polygon-free", color: FT, title: "Africa, fine-tuned",
+    summary: "Each of the 17 African cities scored by the polygon-free model fine-tuned on the other sixteen, once with AlphaEarth and once with OlmoEarth embeddings, against GHSL on the same cells.",
+    defn: { kicker: "AlphaEarth vs OlmoEarth", title: "", items: [
+      { t: "Same fine-tuning for both: each starts from its own US model and uses the same frozen tile sets, loss, epochs and learning rate." },
+      { n: "Against AlphaEarth:", t: "OlmoEarth is better in 16 of 17 cities on soft MAE and 15 of 17 on macro F1." },
+      { n: "Against GHSL:", t: "OlmoEarth is better in 15 of 17 cities on soft MAE and 14 of 17 on macro F1." },
+      { n: "Gain from fine-tuning:", t: "OlmoEarth soft MAE drops from 0.220 zero-shot to 0.165, but pooled macro F1 barely moves (0.807 to 0.809)." },
+      { n: "Weak spots:", t: "Aswan (macro F1 0.31, down from 0.88 zero-shot) and Nairobi (0.48, down from 0.71)." }
+    ] },
+    bullets: [], audit: []
+  },
+  af_bk_zs: {
+    pool: {"n": "1,290,274 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#6A3FA0", "mae": "0.281", "f1": "0.713", "mw": 400, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.226", "f1": "0.672", "mw": 700, "fw": 400}]},
+    kicker: "10 · Metrics · polygon known", color: PURPLE, title: "Africa, zero-shot",
+    summary: "The US building-level model applied to 17 African cities with no African labels, against GHSL on the same cells. One row per city; the line joins the two scores.",
+    bullets: [], audit: []
+  },
+  af_bk_ft: {
+    pool: {"n": "1,290,274 held-out cells", "rows": [{"name": "AlphaEarth", "c": "#BF4A1A", "mae": "0.122", "f1": "0.838", "mw": 700, "fw": 700}, {"name": "GHSL", "c": "#00897B", "mae": "0.226", "f1": "0.672", "mw": 400, "fw": 400}]},
+    kicker: "10 · Metrics · polygon known", color: FT, title: "Africa, fine-tuned",
+    summary: "Each of the 17 African cities scored by the building-level model fine-tuned on the other 16, against GHSL on the same cells.",
+    bullets: [], audit: []
+  },
+  metrics: {
+    kicker: "9 · Evaluation", color: TEAL, title: "Headline metrics",
+    summary: "Soft MAE (share error, lower is better) and macro F1 (class accuracy, higher is better), always reported together.",
+    bullets: [
+      "Soft MAE = 0.5 × (MAE_res + MAE_nres) with predictions clipped to [0, 1]. Lower is better.",
+      "Macro F1 over the task classes: res / nres, or res / nres / empty. Higher is better.",
+      "Accuracy and per-class recall are secondary. Per-metro tables come from Evaluator.score_frame.",
+      "2-way class: res if pr ≥ pn. 3-way class: empty if pr + pn < 0.15, else the larger of pr and pn."
+    ],
+    audit: [
+      { sev: "Low", text: "Evaluator defaults to clip = False. The trainer clips predictions itself, so today it is right, but a caller passing raw outputs would get an unclipped MAE." },
+      { sev: "Low", text: "Pooled numbers are tile-weighted, see tile-level balance." }
+    ]
+  }
+};
+
+// ---------- real figures (JPEG, rendered from pipeline data) ----------
+const IMG = {"loco": "img/590df347b3934d14fd6942de0c5a2abb.jpg", "cohort": "img/b558af03a0a0cccac5042fd36ac88dea.jpg", "overture": "img/2cf521981b0abb5dacbc003ed739c82d.jpg", "ae": "img/ab901cb66cbfd9c292217caf547c7ed7.jpg", "s2": "img/b24a22d0056351bd428af5734dff5052.jpg", "ghsl": "img/80dc735fc78560cb2a2190dba81389fb.jpg", "grid": "img/5356518eb20d1c4555ec76f11b57915c.jpg", "overlay": "img/c18b2961efe7cf6cf6b30d9d9cc89125.jpg", "balance": "img/1e8e204b0a5c4fa9cb3ecbe5f00d57ff.jpg", "f_centre": "img/111f228ab65e0496a9f02231d83d714e.jpg", "f_rings": "img/c5937e60fe471a39fc6dc46445418e27.jpg", "f_s2": "img/0bf17a84a5fcbef7d6c75c83a66369a1.jpg", "table": "img/e5d6dd68b748819f7b1e591b9d184602.jpg", "twoway": "img/9cbb4fd772d58c5d20b31fb8bfa100f4.jpg", "threeway": "img/78803f555cf57de7eb5e8a27c1138473.jpg", "header": "img/05c329f6672cddbfc679173a993f887e.jpg", "vit": "img/fb45b28357edf23e9f19cd2b7de1c626.jpg", "centre": "img/a15eadd554fd83c10c1d9458724856b9.jpg", "side": "img/9fea36d913c63c26f0d5a068b7f584e8.jpg", "head": "img/6a15c360e584ee8dee6e5090c10ba709.jpg", "train": "img/7f0828423d203a8ab55d2569dbb85311.jpg", "oof": "img/6c1a53137131bef2e82c1c4765c51719.jpg", "ghslbase": "img/111b5d02e705ac1da7743ecaa2df68fd.jpg", "metrics": "img/5531db8782c60ff15ba6be93d95c15b0.jpg", "fp_s2": "img/c87f28829a9259f3c7cf3a407c066f54.jpg", "fp_table": "img/3438a9333fe301dd9463359ed131dbda.jpg", "fp_task": "img/251d2058db41475fc7cfdd12ec3c4bad.jpg", "fp_model": "img/1683df1094a055cb5e14c61d4e8d38d4.jpg", "fp_train": "img/bebb5ea385be8f5922ad48eb751a2f1f.jpg", "in_pf_zs": "img/15d68fda7dbb9a01fb78241d9a820b4f.jpg", "in_pf_ft": "img/20f5487e68addf44bdf467c16574021f.jpg", "in_bk_zs": "img/b9c26395a65e9d144877cb716557fd9d.jpg", "in_bk_ft": "img/31a290ba97d08819f81dcf6a39e68162.jpg", "af_pf_zs": "img/966d70885b62d657077bcaf881058b2f.jpg", "af_bk_zs": "img/a4ab1b12055cd2afb2fcbe939e66dffc.jpg", "us_pf": "img/a37f3722ceb2c82bf20ee8cca070bd39.jpg", "us_bk": "img/09bdd18491f97f7cc86d7139f6e032e1.jpg", "af_pf_ft": "img/9f7045f837ed6b7af68cafd6ca1d0fcd.jpg", "af_bk_ft": "img/719c5355ee08577dc3ebd2abe4d90898.jpg"};
+const CAP = {"overture": "Greenwich Village / Chelsea, New York, on aerial imagery. Overture footprints coloured by use.", "ae": "Left: AlphaEarth over the whole New York box, shown as three colour components, with the example window in orange. Right: that window at 10 m.", "s2": "Left: the summer 2018 Sentinel-2 image of the New York box, with the example window in orange. Right: that window at 10 m.", "ghsl": "GHSL 2018 over the example window: residential share (left) and non-residential share (right). Stronger colour means a higher share.", "grid": "Sample points on Overture buildings in the example window, before balancing. Dot size is the building share of the 10 m square around each point.", "overlay": "Left: each point with the GHSL pixel it reads. The orange point is 98% residential in Overture but only 16% in GHSL. Right: Overture class against GHSL class for every point in the window.", "balance": "Points kept and dropped by balancing in the example window, from an earlier labelling run that uses the same rule.", "f_centre": "One example building, a 469 m² apartment building in New York (orange cell = the point on it). Top: its labels, its embedding and Sentinel-2 for orientation. Bottom: the four bands with the largest values, each with the number the model receives.", "f_rings": "One example building, a 469 m² apartment building in New York (orange cell = the point on it). Top: the 50, 100 and 200 m rings and all 384 ring numbers. Bottom: one band (37) and the mean and spread it gives in each ring.", "f_s2": "One example building, a 469 m² apartment building in New York (orange cell = the point on it). Each panel is one Sentinel-2 input, with the value the model receives: seven from the pixel under the point, three from the 5 × 5 pixel window around it.", "table": "70 random tiles per class from New York, features standardised for display.", "twoway": "New York tiles within about 800 m of the example window, coloured by class.", "threeway": "Same area. Grey cells with white edges are the sampled empty tiles.", "header": "The three inputs of the example tile.", "vit": "The 160 m AlphaEarth patch around the example tile, cut into 16 patches of 40 m.", "centre": "The example tile's 64 AlphaEarth values, raw and standardised.", "side": "The example tile's 10 Sentinel-2 and 384 ring values, standardised.", "head": "The real inputs of the example tile. The image-branch part is illustrative: the US cross-validation model has not been trained yet.", "train": "The USA is the worked example on this page. India and Africa use the same leave one city out loop.", "oof": "Test size per held-out metro. The US cross-validation model has not been trained yet, so no model scores are shown.", "ghslbase": "GHSL macro F1 and soft MAE per US metro. The dashed line is the pooled value.", "metrics": "GHSL on the US tiles: per-tile error in the example window and the pooled confusion matrix.", "loco": "India validation scores per training epoch, and training error on the US.", "cohort": "Validation and test blocks in Bengaluru (on Sentinel-2) and Cape Town. Darker blocks hold more tiles.", "fp_s2": "One example building, a 469 m² apartment building in New York. Each panel is one building-level input. The building is small, so a 160 m square around it is read; shape comes from the footprint.", "fp_table": "Every pixel on a building carries that building's ID (one colour per building) in the example window.", "fp_task": "AlphaEarth patches with the building mask. A residential and a non-residential tile keep their own building; an empty tile has none.", "fp_model": "Left: at tile level the network sees the whole patch. Middle: at building level only the patches touching the tile's building. Right: size of the head input.", "fp_train": "India validation scores per epoch for the building-level model (brown) and the tile-level model (blue). The ring marks the epoch kept.", "in_pf_zs": "Same held-out test cells for all three scores. Left: soft MAE, lower is better. Right: macro F1, higher is better. The bold row is the pooled score.", "in_pf_ft": "Same held-out test cells for all three scores. Left: soft MAE, lower is better. Right: macro F1, higher is better. The bold row is the pooled score.", "in_bk_zs": "Same held-out test cells for both scores. Left: soft MAE, lower is better. Right: macro F1, higher is better. The bold row is the pooled score.", "in_bk_ft": "Same held-out test cells for both scores. Left: soft MAE, lower is better. Right: macro F1, higher is better. The bold row is the pooled score.", "af_pf_zs": "Same held-out test cells for all three scores. Left: soft MAE, lower is better. Right: macro F1, higher is better. The bold row is the pooled score.", "af_bk_zs": "Same held-out test cells for both scores. Left: soft MAE, lower is better. Right: macro F1, higher is better. The bold row is the pooled score.", "us_pf": "Same held-out test cells for all three scores. Left: soft MAE, lower is better. Right: macro F1, higher is better. The bold row is the pooled score.", "us_bk": "Held-out test areas of each metro. Shaded: the better of AlphaEarth and GHSL for that metric. All USA is the pooled score.", "af_bk_ft": "Same held-out test cells for both scores. Left: soft MAE, lower is better. Right: macro F1, higher is better. The bold row is the pooled score.", "af_pf_ft": "Same held-out test cells for all three scores. Left: soft MAE, lower is better. Right: macro F1, higher is better. The bold row is the pooled score."};
+
+class Component extends DCLogic {
+  componentDidMount() {
+    this._onKey = (e) => {
+      const t = e.target;
+      if (e.altKey || e.ctrlKey || e.metaKey || (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) return;
+      if (e.key === "Escape") { this.setState({ sel: "intro" }); return; }
+      const dir = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" }[e.key];
+      if (!dir) return;
+      e.preventDefault();
+      this.navigate(dir);
+    };
+    document.addEventListener("keydown", this._onKey);
+  }
+
+  componentWillUnmount() {
+    document.removeEventListener("keydown", this._onKey);
+  }
+
+  componentDidUpdate(prev, prevState) {
+    if (!prevState || prevState.sel === (this.state || {}).sel) return;
+    const el = document.querySelector('[role="dialog"]');
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  // visible blocks of one layer, in reading order (row, then left to right)
+  blocksIn(n, col, mx) {
+    return Object.keys(GEO).filter((id) => GEO[id][0] === n && this.isVisible(id, col, mx))
+      .sort((a, b) => ((REGIME[a] === "bk") - (REGIME[b] === "bk")) || (Math.floor(GEO[a][1] / 100) - Math.floor(GEO[b][1] / 100)) || (GEO[a][2] - GEO[b][2]));
+  }
+
+  // open a section that would otherwise have nothing to land on
+  opened(n, col, mx) {
+    if (this.blocksIn(n, col, mx).length) return { col, mx };
+    if (n === 10) return { col, mx: { pf: true, bk: true } };
+    if (COLLAPSIBLE.indexOf(n) >= 0 && col[n]) { const c = Object.assign({}, col); c[n] = false; return { col: c, mx }; }
+    return { col, mx };
+  }
+
+  navigate(dir) {
+    const st = this.state || {};
+    let col = st.col || {}, mx = st.mx || {};
+    const sel = st.sel || "intro";
+    const cur = GEO[sel] && this.isVisible(sel, col, mx) ? sel : null;
+    const centre = (id) => GEO[id][2] + GEO[id][3] / 2;
+    const go = (id, o) => this.setState({ sel: id, col: o.col, mx: o.mx });
+    if (!cur) {
+      const n = dir === "up" || dir === "left" ? 10 : 1;
+      const o = this.opened(n, col, mx), ids = this.blocksIn(n, o.col, o.mx);
+      if (ids.length) go(dir === "up" || dir === "left" ? ids[ids.length - 1] : ids[0], o);
+      return;
+    }
+    const L = GEO[cur][0];
+    if (dir === "left" || dir === "right") {
+      const ids = this.blocksIn(L, col, mx), i = ids.indexOf(cur), j = dir === "right" ? i + 1 : i - 1;
+      if (j >= 0 && j < ids.length) { go(ids[j], { col, mx }); return; }
+      // past the end of a section: continue into the next or previous one
+      for (let n = dir === "right" ? L + 1 : L - 1; n >= 1 && n <= 10; n += dir === "right" ? 1 : -1) {
+        const o = this.opened(n, col, mx), nx = this.blocksIn(n, o.col, o.mx);
+        if (nx.length) { go(dir === "right" ? nx[0] : nx[nx.length - 1], o); return; }
+      }
+      return;
+    }
+    for (let n = dir === "down" ? L + 1 : L - 1; n >= 1 && n <= 10; n += dir === "down" ? 1 : -1) {
+      const o = this.opened(n, col, mx), nx = this.blocksIn(n, o.col, o.mx);
+      if (!nx.length) continue;
+      // land on the section's top row going down (bottom row going up), on the block closest in x
+      const row = (id) => Math.floor(GEO[id][1] / 100);
+      const edge = dir === "down" ? Math.min(...nx.map(row)) : Math.max(...nx.map(row));
+      const x = centre(cur);
+      let best = null;
+      nx.filter((id) => row(id) === edge).forEach((id) => {
+        if (!best || Math.abs(centre(id) - x) < Math.abs(centre(best) - x)) best = id;
+      });
+      go(best, o);
+      return;
+    }
+  }
+
+  isVisible(id, col, mx) {
+    const g = GEO[id];
+    if (!g) return false;
+    if (REGIME[id]) return !!(mx || {})[REGIME[id]];
+    const L = LAYERS[g[0]];
+    return !col[g[0]] || (L.keep || []).indexOf(id) >= 0;
+  }
+
+  renderVals() {
+    const st = this.state || {};
+    const col = st.col || {};
+    const sel = st.sel || "intro";
+    const mx = st.mx || {};
+    const loss = st.loss || "l1";
+    const lossBtn = (on) => ({ bg: on ? "#1B2230" : "#ffffff", fg: on ? "#ffffff" : "#1B2230" });
+    const lb = { l1: lossBtn(loss === "l1"), l2: lossBtn(loss === "l2") };
+    const setL1 = () => this.setState({ loss: "l1" });
+    const setL2 = () => this.setState({ loss: "l2" });
+    const cv = CV[loss];
+
+    // layer geometry
+    const y = {}, bh = {}, ch = {}, open = {}, closed = {}, lbl = {};
+    let cursor = FIRST_BAND;
+    for (let n = 1; n <= 10; n++) {
+      const L = LAYERS[n];
+      const isCol = !!col[n] && COLLAPSIBLE.indexOf(n) >= 0;
+      ch[n] = n === 10 ? ((mx.pf || mx.bk) ? L.ex : L.co) : isCol ? L.co : L.ex;
+      y["s" + n] = cursor;
+      bh["s" + n] = ch[n] + 2 * BAND_PAD;
+      open["s" + n] = !isCol;
+      closed["s" + n] = isCol;
+      lbl["s" + n] = isCol ? "Show " + L.n + " blocks" : "Collapse";
+      cursor += ch[n] + 2 * BAND_PAD + BAND_GAP;
+    }
+
+    // long arrows
+    const tail4 = y.s1 + BAND_PAD + ch[1];
+    const tip4 = y.s4 + BAND_PAD - 1;
+    const tail23 = y.s2 + BAND_PAD + ch[2];
+    const tip23 = y.s9 + BAND_PAD - 1;
+    const la = {
+      t4: tail4, n4: tip4 - tail4, e4: tip4 - tail4 - 4,
+      t23: tail23, n23: tip23 - tail23, e23: tip23 - tail23 - 4
+    };
+
+    const lane = { top: y.s3 + 8, h: y.s7 + bh.s7 - y.s3 - 16 };
+    // paths into evaluation: fine-tuned (solid), zero-shot bypass (dashed), LORO (no fine-tuning)
+    const e9 = y.s9 + BAND_PAD, evCol = !!col[9];
+    const ftY = y.s8 + BAND_PAD + 52, zsY = y.s7 + BAND_PAD + 60, mid9 = e9 + 68;
+    const xa = {
+      ft: evCol ? `M 594 ${ftY} L 572 ${ftY} L 572 ${e9 - 5}` : `M 594 ${ftY} L 572 ${ftY} L 572 ${mid9} L 589 ${mid9}`,
+      zs: evCol ? `M 1154 ${zsY} L 1176 ${zsY} L 1176 ${e9 - 5}` : `M 1154 ${zsY} L 1176 ${zsY} L 1176 ${mid9} L 1159 ${mid9}`,
+      loro: `M 390 ${y.s7 + BAND_PAD + 232} L 390 ${e9 - 5}`
+    };
+
+    // handlers
+    const pick = { intro: () => this.setState({ sel: "intro" }) };
+    Object.keys(GEO).forEach((id) => { pick[id] = () => this.setState({ sel: id }); });
+    const toggle = {};
+    COLLAPSIBLE.forEach((n) => {
+      toggle["s" + n] = () => {
+        const c = Object.assign({}, (this.state && this.state.col) || {});
+        c[n] = !c[n];
+        let s = (this.state && this.state.sel) || "intro";
+        if (s !== "intro" && !this.isVisible(s, c, (this.state && this.state.mx) || {})) s = "intro";
+        this.setState({ col: c, sel: s });
+      };
+    });
+    const tgl = {};
+    ["pf", "bk"].forEach((r) => {
+      tgl[r] = () => {
+        const m = Object.assign({}, (this.state && this.state.mx) || {});
+        m[r] = !m[r];
+        let s = (this.state && this.state.sel) || "intro";
+        if (s !== "intro" && REGIME[s] === r && !m[r]) s = "intro";
+        this.setState({ mx: m, sel: s });
+      };
+    });
+    const rg = { pf: mx.pf ? "Hide results" : "Show results", bk: mx.bk ? "Hide results" : "Show results" };
+    const colAll = () => {
+      const c = {};
+      COLLAPSIBLE.forEach((n) => { c[n] = true; });
+      const s = (this.state && this.state.sel) || "intro";
+      this.setState({ col: c, mx: {}, sel: s !== "intro" && !this.isVisible(s, c, {}) ? "intro" : s });
+    };
+    const expAll = () => this.setState({ col: {}, mx: { pf: true, bk: true } });
+
+    // selection ring + panel
+    const g = GEO[sel];
+    const vis = g && this.isVisible(sel, col, mx);
+    let ring = { left: 0, top: 0, w: 0, h: 0, op: 0 };
+    let panelTop = FIRST_BAND;
+    const pop = { left: 0, top: 0, ax: 0, ay: 0, aw2: 0, atip: 0, w: 0, iw: 0, ih: 0, dir: 'row', gap: 28, tw: 300, tdisp: 'block', aw: 300, cm: 18, bpos: 'static', cpr: 0 };
+    if (vis) {
+      let dy = g[1];
+      if (col[g[0]] && (sel === "table" || sel === "fp_table" || sel === "metrics")) dy = 0;
+      const top = y["s" + g[0]] + BAND_PAD + dy;
+      ring = { left: g[2] - 5, top: top - 5, w: g[3] + 10, h: g[4] + 10, op: 1 };
+      const hasImg = !!IMG[sel];
+      const sz = hasImg ? (IMGSZ[sel] || [790, 400]) : [0, 0];
+      const wide = hasImg && sz[0] > 900;
+      const sc = wide ? Math.min(1380 / sz[0], 400 / sz[1], 1) : Math.min(FIG_MAX_W / sz[0], FIG_MAX_H / sz[1], 1);
+      pop.iw = Math.round(sz[0] * sc); pop.ih = Math.round(sz[1] * sc);
+      if (wide) { Object.assign(pop, { dir: 'column', gap: 20, tw: pop.iw + 2, tdisp: 'flex', aw: Math.round((pop.iw + 2) * 0.54), cm: 4, bpos: 'absolute', cpr: 96 }); }
+      pop.w = !hasImg ? 28 + TEXT_COL + 8 + 28 : wide ? 28 + pop.iw + 2 + 28 : 28 + TEXT_COL + 28 + pop.iw + 2 + 28;
+      pop.left = 1530;
+      const ph = (!hasImg ? 56 + 300 : wide ? 56 + 120 + 20 + pop.ih + 2 : 56 + Math.max(pop.ih + 2, 460)) + (DATA[sel] && DATA[sel].below ? 260 : 0);
+      pop.top = Math.max(24, Math.min(top - 5, 3086 - ph));
+      const cy = Math.round(top + g[4] / 2);
+      pop.ax = g[2] + g[3] + 8; pop.ay = cy - 1; pop.aw2 = Math.max(0, 1518 - pop.ax); pop.atip = cy - 7;
+      panelTop = pop.top;
+    }
+
+    const d = DATA[vis ? sel : "intro"];
+    let figSrc = "";
+    if (vis && IMG[sel]) figSrc = (loss === "l1" && IMG_L1[sel]) || IMG[sel];
+    const figCap = (vis && CAP[sel]) || "";
+    return {
+      figSrc, figCap,
+      hasFig: !!figSrc, xa,
+      y, bh, open, closed, lbl, la, lane, pop, pick, toggle, colAll, expAll, mx, tgl, rg, ring, panelTop, d,
+      audit: d.audit, hasAudit: d.audit.length > 0, notIntro: vis, isIntro: !vis, introTop: FIRST_BAND,
+      hasBelow: !!(vis && d.below), below: d.below || { kicker: "", items: [] }, hasDef: !!d.defn && !d.pool, hasPool: !!d.pool, noPool: !d.pool, pool: (loss === "l1" && POOL_L1[vis ? sel : ""]) || d.pool || { n: "", rows: [] }, cv, lb, setL1, setL2, anyMx: !!(mx.pf || mx.bk),
+      lossNote: (sel === "us_pf" || sel === "us_bk") ? "Within-USA runs were trained with L1 in both views." : (loss === "l1" ? "US model trained with L1 (absolute error)." : "US model trained with L2 (squared error); fine-tuning itself uses L1."), defTitle: !!(d.defn && d.defn.title), defn: d.defn || { kicker: "", title: "", items: [] }
+    };
+  }
+}
+
+__dcMount(Component, document.getElementById("dc-tpl"), document.getElementById("board"));
+</script>
+<script>
+(function () {
+  const board = document.getElementById("board"), val = document.getElementById("zval");
+  let z = 1, fit = true;
+  const set = (v) => { z = Math.max(0.3, Math.min(1.5, v)); board.style.zoom = z; val.textContent = Math.round(z * 100) + "%"; };
+  const fitW = () => set(Math.min(1, document.documentElement.clientWidth / 3020));
+  document.getElementById("zin").onclick = () => { fit = false; set(z + 0.1); };
+  document.getElementById("zout").onclick = () => { fit = false; set(z - 0.1); };
+  document.getElementById("zfit").onclick = () => { fit = true; fitW(); };
+  window.addEventListener("resize", () => { if (fit) fitW(); });
+  fitW();
+})();
+</script>
+</body>
+</html>
