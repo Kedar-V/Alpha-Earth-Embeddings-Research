@@ -35,10 +35,23 @@ html,body{margin:0;background:#F3F1EA}
 #scroller{position:fixed;inset:0;overflow:auto;-webkit-overflow-scrolling:touch}
 #wrap{position:relative;overflow:hidden}
 #board{width:3020px;transform-origin:0 0}
+body.phone #sheet{position:fixed;left:0;right:0;bottom:0;max-height:78vh;overflow:auto;-webkit-overflow-scrolling:touch;z-index:20;background:#fff;border-top:1px solid #D3CFC3;border-radius:18px 18px 0 0;box-shadow:0 -8px 30px rgba(27,34,48,.25)}
+#sheet[hidden]{display:none}
+#sheet [role=dialog]{position:static!important;width:auto!important;flex-direction:column!important;gap:16px!important;padding:18px 16px 28px!important;border:none!important;box-shadow:none!important;border-radius:0!important}
+#sheet [role=dialog] > div:first-child{width:auto!important;display:block!important;padding-top:0!important}
+#sheet [role=dialog] > div:first-child > div{flex:none!important;padding-right:0!important}
+#sheet [role=dialog] h2{font-size:22px!important;line-height:28px!important;padding-right:84px}
+#sheet [role=dialog] button[data-close]{position:absolute!important;top:12px!important;right:12px!important;margin:0!important}
+#sheet [role=dialog] img{width:100%!important;height:auto!important}
+#sheet [role=dialog] > div:last-child:not(:first-child){width:auto!important}
+#sheet [role=dialog] > div:last-child:not(:first-child) > div:last-child{grid-template-columns:1fr!important}
+body.phone.sheet-open #zoombar{display:none}
+
 </style>
 </head>
 <body>
 <div id="scroller"><div id="wrap"><div id="board"></div></div></div>
+<div id="sheet" hidden></div>
 <div id="zoombar" role="toolbar" aria-label="Zoom">
 <button type="button" id="zout" aria-label="Zoom out">&minus;</button>
 <span id="zval">100%</span>
@@ -426,7 +439,9 @@ html,body{margin:0;background:#F3F1EA}
       const scope = c.renderVals();
       for (const n of tplEl.content.childNodes) walk(n, scope, frag);
       root.replaceChildren(frag);
+      if (window.__afterRender) window.__afterRender(root);
     };
+    window.__dc = c;
     c.__render();
     if (c.componentDidMount) c.componentDidMount();
   };
@@ -985,7 +1000,7 @@ class Component extends DCLogic {
   componentDidUpdate(prev, prevState) {
     if (!prevState || prevState.sel === (this.state || {}).sel) return;
     const el = document.querySelector('[role="dialog"]');
-    if (el && el.scrollIntoView) el.scrollIntoView(innerWidth < 900 ? { block: "start", inline: "start", behavior: "smooth" } : { block: "nearest", behavior: "smooth" });
+    if (el && el.scrollIntoView) if (!document.body.classList.contains("phone")) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
   // visible blocks of one layer, in reading order (row, then left to right)
@@ -1184,6 +1199,25 @@ __dcMount(Component, document.getElementById("dc-tpl"), document.getElementById(
   document.getElementById("zfit").onclick = () => { fit = true; fitW(); };
   window.addEventListener("resize", () => { if (fit) fitW(); });
   fitW();
+
+  const sheet = document.getElementById("sheet"); let lastSel = null;
+  window.__afterRender = (root) => {
+    const phone = document.getElementById("scroller").clientWidth < 900;
+    document.body.classList.toggle("phone", phone);
+    const dlg = root.querySelector('[role="dialog"]');
+    sheet.replaceChildren();
+    if (phone && dlg) {
+      const close = Array.from(dlg.querySelectorAll("button")).find((b) => b.textContent.trim() === "Close");
+      if (close) close.setAttribute("data-close", "");
+      sheet.appendChild(dlg); sheet.hidden = false; document.body.classList.add("sheet-open");
+      const id = dlg.getAttribute("aria-label");
+      if (id !== lastSel) sheet.scrollTop = 0;
+      lastSel = id;
+    } else { sheet.hidden = true; document.body.classList.remove("sheet-open"); lastSel = null; }
+  };
+  if (window.__dc) window.__dc.__render();
+  let lastPhone = null;
+  window.addEventListener("resize", () => { const ph = document.getElementById("scroller").clientWidth < 900; if (ph !== lastPhone && window.__dc) window.__dc.__render(); lastPhone = ph; });
 })();
 </script>
 </body>
