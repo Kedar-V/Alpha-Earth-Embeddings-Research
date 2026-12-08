@@ -24,16 +24,21 @@ body{margin:0}
 .bl::before{content:"";position:absolute;left:3px;top:9px;width:5px;height:5px;background:#8A92A1;border-radius:1px}
 </style>
 <style>
+html{-webkit-text-size-adjust:100%;-moz-text-size-adjust:100%;text-size-adjust:100%}
 html,body{margin:0;background:#F3F1EA}
+#board *{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+@media (max-width:700px){#zoombar{right:8px;bottom:8px;gap:4px;padding:4px;border-radius:10px}#zoombar button{min-width:30px;height:28px;padding:0 8px;font-size:12px}#zoombar span{display:none}}
 #zoombar{position:fixed;right:16px;bottom:16px;z-index:10;display:flex;gap:6px;align-items:center;padding:6px;background:#ffffff;border:1px solid #D3CFC3;border-radius:12px;box-shadow:0 4px 14px rgba(27,34,48,.14);font-family:Inter,system-ui,sans-serif}
 #zoombar button{min-width:36px;height:32px;padding:0 10px;font:inherit;font-size:14px;font-weight:600;color:#1B2230;background:#F3F1EA;border:1px solid #D3CFC3;border-radius:8px;cursor:pointer}
 #zoombar button:hover{border-color:#1B2230}
 #zoombar span{min-width:48px;text-align:center;font-size:13px;color:#5A6270;font-variant-numeric:tabular-nums}
-#board{width:3020px}
+#scroller{position:fixed;inset:0;overflow:auto;-webkit-overflow-scrolling:touch}
+#wrap{position:relative;overflow:hidden}
+#board{width:3020px;transform-origin:0 0}
 </style>
 </head>
 <body>
-<div id="board"></div>
+<div id="scroller"><div id="wrap"><div id="board"></div></div></div>
 <div id="zoombar" role="toolbar" aria-label="Zoom">
 <button type="button" id="zout" aria-label="Zoom out">&minus;</button>
 <span id="zval">100%</span>
@@ -980,7 +985,7 @@ class Component extends DCLogic {
   componentDidUpdate(prev, prevState) {
     if (!prevState || prevState.sel === (this.state || {}).sel) return;
     const el = document.querySelector('[role="dialog"]');
-    if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (el && el.scrollIntoView) el.scrollIntoView(innerWidth < 900 ? { block: "start", inline: "start", behavior: "smooth" } : { block: "nearest", behavior: "smooth" });
   }
 
   // visible blocks of one layer, in reading order (row, then left to right)
@@ -1171,8 +1176,9 @@ __dcMount(Component, document.getElementById("dc-tpl"), document.getElementById(
 (function () {
   const board = document.getElementById("board"), val = document.getElementById("zval");
   let z = 1, fit = true;
-  const set = (v) => { z = Math.max(0.3, Math.min(1.5, v)); board.style.zoom = z; val.textContent = Math.round(z * 100) + "%"; };
-  const fitW = () => set(Math.min(1, document.documentElement.clientWidth / 3020));
+  const wrap = document.getElementById("wrap");
+  const set = (v) => { z = Math.max(0.1, Math.min(1.5, v)); board.style.transform = "scale(" + z + ")"; wrap.style.width = Math.ceil(3020 * z) + "px"; wrap.style.height = Math.ceil(board.offsetHeight * z) + "px"; val.textContent = Math.round(z * 100) + "%"; };
+  const fitW = () => { const w = document.getElementById("scroller").clientWidth; set(Math.min(1, w / (w < 900 ? 1500 : 3020))); };
   document.getElementById("zin").onclick = () => { fit = false; set(z + 0.1); };
   document.getElementById("zout").onclick = () => { fit = false; set(z - 0.1); };
   document.getElementById("zfit").onclick = () => { fit = true; fitW(); };
