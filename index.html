@@ -244,8 +244,9 @@ body.phone.sheet-open #zoombar{display:none}
 <!-- ============ layer 10: metrics ============ -->
 <div style="position: absolute; left: 0px; top: {{y.s10}}px; width: 1490px; height: 0px">
 <div class="gl" style="color: #1B2230">10 · Metrics</div>
-<div style="position: absolute; left: 64px; top: 44px; width: 150px; font-size: 12px; line-height: 17px; color: #5A6270">Two settings, each scored within the US and across countries. Soft MAE: share error, lower is better. Macro F1: class accuracy, higher is better.<br><br>OlmoEarth, a second embedding, is compared so far in every polygon-free result (USA, zero-shot and fine-tuned). Polygon-known results are AlphaEarth only.</div>
+<div style="position: absolute; left: 64px; top: 44px; width: 150px; font-size: 12px; line-height: 17px; color: #5A6270">Two settings, each scored within the US and across countries. Soft MAE: share error, lower is better. Macro F1: class accuracy, higher is better.</div>
 <sc-if value="{{anyMx}}" hint-placeholder-val="{{ true }}">
+<div style="position: absolute; left: 64px; top: 190px; width: 150px; font-size: 12px; line-height: 17px; color: #5A6270">OlmoEarth, a second embedding, is compared so far in every polygon-free result (USA, zero-shot and fine-tuned). Polygon-known results are AlphaEarth only.</div>
 <div style="position: absolute; left: 64px; top: 330px; width: 150px; font-size: 11px; line-height: 14px; letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600; color: #5A6270">Training loss</div>
 <div role="group" aria-label="Training loss" style="position: absolute; left: 64px; top: 348px; display: inline-flex; border: 1px solid #1B2230; border-radius: 8px; overflow: hidden">
 <button onClick="{{ setL1 }}" aria-label="Show L1 results" style="padding: 5px 16px; font: inherit; font-size: 13px; font-weight: 600; border: none; cursor: pointer; background: {{lb.l1.bg}}; color: {{lb.l1.fg}}">L1</button>
@@ -470,7 +471,7 @@ const LAYERS = {
   1: { ex: 112, co: 56, keep: [], n: 4 }, 2: { ex: 120, co: 56, keep: [], n: 2 }, 3: { ex: 128, co: 128, keep: null, n: 0 },
   4: { ex: 288, co: 96, keep: ["table", "fp_table"], n: 4 }, 5: { ex: 168, co: 56, keep: [], n: 3 },
   6: { ex: 464, co: 96, keep: ["header"], n: 5 }, 7: { ex: 232, co: 232, keep: null, n: 0 }, 8: { ex: 214, co: 214, keep: null, n: 0 },
-  9: { ex: 156, co: 56, keep: [], n: 4 }, 10: { ex: 436, co: 112, keep: null, n: 0 }
+  9: { ex: 156, co: 56, keep: [], n: 4 }, 10: { ex: 436, co: 152, keep: null, n: 0 }
 };
 const COLLAPSIBLE = [1, 2, 4, 5, 6, 9];
 const IMGSZ = {"loco": [788, 390], "cohort": [788, 459], "overture": [788, 740], "ae": [788, 409], "s2": [788, 409], "ghsl": [788, 409], "grid": [788, 500], "overlay": [788, 459], "balance": [788, 740], "f_centre": [788, 469], "f_rings": [788, 469], "f_s2": [1089, 443], "table": [788, 440], "twoway": [788, 660], "threeway": [788, 660], "header": [788, 390], "vit": [788, 420], "centre": [788, 330], "side": [788, 330], "head": [788, 290], "train": [788, 466], "oof": [788, 260], "ghslbase": [788, 400], "metrics": [788, 430], "fp_s2": [1089, 443], "fp_table": [788, 560], "fp_task": [788, 390], "fp_model": [788, 430], "fp_train": [788, 390], "in_pf_zs": [788, 560], "in_pf_ft": [788, 560], "in_bk_zs": [788, 540], "in_bk_ft": [788, 540], "af_pf_zs": [788, 720], "af_bk_zs": [788, 700], "us_pf": [788, 560], "us_bk": [788, 540], "af_pf_ft": [788, 720], "af_bk_ft": [788, 700]};  // figure pixel sizes
