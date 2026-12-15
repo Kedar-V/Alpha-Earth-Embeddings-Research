@@ -52,3 +52,6 @@ avoid-ai-writing/
 .slides/
 .superpowers/
 .cursor/skills/avoid-ai-writing/
+
+# Third-party papers (local reference copies)
+docs/papers/

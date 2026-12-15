@@ -14,9 +14,11 @@ from ae_landuse.preprocessing.labels import classify_share_3way
 class Evaluator:
     """Computes per-city and pooled accuracy, macro-F1, and share MAE."""
 
-    def __init__(self, task: Task, empty_threshold: float = EMPTY_SHARE_THRESHOLD) -> None:
+    def __init__(self, task: Task, empty_threshold: float = EMPTY_SHARE_THRESHOLD, clip: bool = False) -> None:
+        """`clip=True` clips pr/pn to [0, 1] before the MAE (balanced_eval headline); classes use raw preds."""
         self.task = task
         self.empty_threshold = empty_threshold
+        self.clip = clip
 
     def predict_class(self, pr: np.ndarray, pn: np.ndarray) -> np.ndarray:
         pr_a = np.asarray(pr, dtype=np.float64)
@@ -33,8 +35,9 @@ class Evaluator:
         """Score a predictions DataFrame with columns (region, tc, tr, tn, pr, pn)."""
         pred = self.predict_class(df["pr"].to_numpy(), df["pn"].to_numpy())
         work = df.assign(pred=pred)
-        work["mae_res"] = (work["tr"] - work["pr"]).abs()
-        work["mae_nres"] = (work["tn"] - work["pn"]).abs()
+        pr_s, pn_s = (work["pr"].clip(0, 1), work["pn"].clip(0, 1)) if self.clip else (work["pr"], work["pn"])
+        work["mae_res"] = (work["tr"] - pr_s).abs()
+        work["mae_nres"] = (work["tn"] - pn_s).abs()
         work["mae_mean"] = 0.5 * (work["mae_res"] + work["mae_nres"])
 
         per_city_rows = []

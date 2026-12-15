@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -14,14 +18,16 @@ import numpy as np
 import pandas as pd
 import rasterio
 import torch
+import torch.distributed as dist
 import torch.nn as nn
+from torch.nn.parallel import DistributedDataParallel as DDP
 from tqdm.auto import tqdm
 
 from ae_landuse.config import AE_BANDS, PathsConfig, PipelineConfig, TrainConfig, US_REGIONS
 from ae_landuse.ghsl import GHSLPipeline, SMODTagger
 from ae_landuse.preprocessing import PreprocessingPipeline
-from ae_landuse.run_context import RunContext
-from ae_landuse.training.dataset import RasterPatchCache
+from ae_landuse.run_context import RunContext, utc_now as utc_now_str
+from ae_landuse.training.dataset import RasterPatchCache, write_raw_npy_cache
 from ae_landuse.training.metrics import Evaluator
 from ae_landuse.training.model import FootprintViTFusion
 
@@ -39,27 +45,97 @@ INDIA_REGIONS = (
 )
 
 
-def _preprocess_india(ind_prep_dir: Path | None) -> Path:
-    """Run PreprocessingPipeline (tile/2way/tile_balance) on all 10 India cities in parallel."""
-    ind_base = Path("outputs/week21_india_ae_s2/latest/checkpoints").resolve()
-    paths = PathsConfig(
-        overture_dir=ind_base / "overture",
-        ae_rasters_dir=ind_base / "aef",
-        s2_mosaics_dir=ind_base / "s2",
-        ghsl_built_s_dir=Path("data/ghsl/built_s_tiles").resolve(),
-        ghsl_nres_dir=Path("data/ghsl/built_s_nres_tiles").resolve(),
-        outputs_dir=Path("outputs/clean_pipeline").resolve(),
-    ).resolved()
-    cfg = PipelineConfig(
+# Peak RSS of one India preprocessing worker (60x60 km, 64-band AE + Overture), measured on gaia
+# 2026-12-02 at ~35 GB; budget 40 GB. Headroom covers DDP ranks (~3 GB each), eval, other users.
+PREP_WORKER_PEAK_GB = 40.0
+PREP_HEADROOM_GB = 48.0
+
+
+def _mem_available_gb() -> float:
+    with open("/proc/meminfo") as fh:
+        for line in fh:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1e6
+    return 0.0
+
+
+def _auto_prep_workers(n_regions: int) -> tuple[int, str]:
+    """Size preprocessing workers from this machine's free RAM and cores (RAM is the binding limit)."""
+    avail = _mem_available_gb()
+    by_ram = int((avail - PREP_HEADROOM_GB) // PREP_WORKER_PEAK_GB)
+    by_cpu = max(1, (os.cpu_count() or 1) // 2)
+    n = max(1, min(n_regions, by_cpu, by_ram))
+    why = (f"MemAvailable={avail:.0f} GB, headroom={PREP_HEADROOM_GB:.0f} GB, ~{PREP_WORKER_PEAK_GB:.0f} GB/worker "
+           f"-> by_ram={by_ram}, by_cpu={by_cpu}, regions={n_regions} -> {n} workers")
+    return n, why
+
+
+def _india_prep_cfg() -> PipelineConfig:
+    return PipelineConfig(
         level="tile",
         task="2way",
         balance_strategy="tile_balance",
         regions=INDIA_REGIONS,
         use_rings=True,
-        paths=paths,
+        paths=PathsConfig(outputs_dir=Path("outputs/clean_pipeline").resolve()).resolved(),
     )
-    pipe = PreprocessingPipeline(cfg, run_dir=ind_prep_dir)
-    return pipe.run(force=False, workers=2)
+
+
+def _preprocess_india(ind_prep_dir: Path, workers: int) -> Path:
+    """Run PreprocessingPipeline (tile/2way/tile_balance) on all 10 India cities in parallel.
+
+    Per-city parquet checkpoints in `ind_prep_dir` are reused on relaunch (force=False).
+    """
+    pipe = PreprocessingPipeline(_india_prep_cfg(), run_dir=ind_prep_dir)
+    return pipe.run(force=False, workers=workers)
+
+
+def _log(ctx: RunContext | None, msg: str) -> None:
+    if ctx is not None:
+        ctx.log(msg, stage="us_train")
+    else:
+        print(msg, flush=True)
+
+
+def _train_cache_dir(us_prep_dir: Path, us_cfg: PipelineConfig) -> Path:
+    tag = f"train_cache_{us_cfg.level}_{us_cfg.task}_{us_cfg.balance_strategy}_{'rings' if us_cfg.use_rings else 'norings'}"
+    return us_prep_dir.resolve() / tag
+
+
+def _build_train_cache(us_prep_dir: Path, us_cfg: PipelineConfig) -> Path:
+    """Write normalised US training arrays once next to the preprocessing checkpoints (reused if DONE)."""
+    out = _train_cache_dir(us_prep_dir, us_cfg)
+    if (out / "DONE").exists():
+        return out
+    tmp = out.with_name(out.name + f".tmp{os.getpid()}")
+    tmp.mkdir(parents=True, exist_ok=True)
+    cols = ["region", "utm_x", "utm_y", "tc", "tr", "tn", "bal", *AE_BANDS, *us_cfg.side_columns]
+    df = pd.concat(
+        [pd.read_parquet(us_prep_dir / "checkpoints" / f"{reg}.parquet", columns=cols,
+                         filters=[("bal", "==", True), ("tc", "in", ["res", "nres"])]) for reg in us_cfg.regions],
+        ignore_index=True,
+    )
+    side_ae = df[list(AE_BANDS)].to_numpy(np.float32)
+    side_extra = np.nan_to_num(df[list(us_cfg.side_columns)].to_numpy(np.float32))
+    mu_a, sd_a = side_ae.mean(0), side_ae.std(0) + 1e-6
+    mu_s, sd_s = side_extra.mean(0), side_extra.std(0) + 1e-6
+    regions = list(us_cfg.regions)
+    code = pd.Categorical(df["region"], categories=regions).codes.astype(np.int8)
+    assert (code >= 0).all()
+    for k, v in {
+        "region_code": code, "utm_x": df["utm_x"].to_numpy(np.float64), "utm_y": df["utm_y"].to_numpy(np.float64),
+        "sa": ((side_ae - mu_a) / sd_a).astype(np.float32), "ss": ((side_extra - mu_s) / sd_s).astype(np.float32),
+        "targets": df[["tr", "tn"]].to_numpy(np.float32), "mu_a": mu_a, "sd_a": sd_a, "mu_s": mu_s, "sd_s": sd_s,
+    }.items():
+        np.save(tmp / f"{k}.npy", v)
+    (tmp / "meta.json").write_text(json.dumps({"n": len(df), "regions": regions, "side_dim": int(side_extra.shape[1]),
+                                               "side_columns": list(us_cfg.side_columns), "source": str(us_prep_dir.resolve())}))
+    (tmp / "DONE").write_text(utc_now_str())
+    if out.exists():  # a stale partial dir without DONE
+        import shutil
+        shutil.rmtree(out)
+    tmp.rename(out)
+    return out
 
 
 def _train_us_full(
@@ -68,21 +144,40 @@ def _train_us_full(
     tcfg: TrainConfig,
     ckpt_path: Path,
     device_str: str = "cuda:0",
+    ctx: RunContext | None = None,
 ) -> dict[str, Any]:
-    """Train FootprintViTFusion (tile/2way/tile_balance) on ALL 10 US cities."""
+    """Train FootprintViTFusion (tile/2way/tile_balance) on ALL 10 US cities.
+
+    DDP-aware: when torch.distributed is initialised, each rank owns one GPU and its own patch cache,
+    every rank draws the identical global permutation, and rank r trains on global_batch[r::world].
+    Gradients are all-reduced by DDP, so the effective batch is tcfg.batch_size across all ranks.
+    Rank 0 alone writes progress, metrics, and checkpoints.
+    """
+    ddp = dist.is_available() and dist.is_initialized()
+    rank = dist.get_rank() if ddp else 0
+    world = dist.get_world_size() if ddp else 1
+    is_main = rank == 0
+    ctx = ctx if is_main else None
     device = torch.device(device_str)
-    cols = ["region", "utm_x", "utm_y", "bidx", "tc", "tr", "tn", "bal", *AE_BANDS, *us_cfg.side_columns]
-    ckpt_dir = us_prep_dir / "checkpoints"
-    parts = [
-        pd.read_parquet(
-            ckpt_dir / f"{reg}.parquet",
-            columns=cols,
-            filters=[("bal", "==", True), ("tc", "in", ["res", "nres"])],
-        )
-        for reg in us_cfg.regions
-    ]
-    df = pd.concat(parts, ignore_index=True).drop(columns=["bal"])
-    print(f"[US train] Loaded {len(df):,} balanced US 2-way tiles on {device_str}", flush=True)
+    # One-time caches in pipeline_data (rank 0 builds, every rank memory-maps): normalised training
+    # arrays and pre-decoded int8 AE cubes. Without them all ranks decode the same parquet + GeoTIFFs
+    # at once, which took ~6.5 min of DDP startup.
+    cache_dir = _build_train_cache(us_prep_dir, us_cfg) if is_main else _train_cache_dir(us_prep_dir, us_cfg)
+    raw_npy_dir = us_cfg.paths.ae_rasters_dir.parent / "npy_cache"
+    if is_main:
+        t_c = time.time()
+        write_raw_npy_cache(us_cfg.regions, us_cfg.paths.ae_rasters_dir, raw_npy_dir)
+        _log(ctx, f"[US train] Caches ready ({cache_dir.name}, raw npy) in {time.time() - t_c:.1f}s")
+    if ddp:
+        dist.barrier()
+    meta = json.loads((cache_dir / "meta.json").read_text())
+    arr = {k: np.load(cache_dir / f"{k}.npy", mmap_mode="r") for k in ("region_code", "utm_x", "utm_y", "sa", "ss", "targets")}
+    mu_a, sd_a, mu_s, sd_s = (np.load(cache_dir / f"{k}.npy") for k in ("mu_a", "sd_a", "mu_s", "sd_s"))
+    n = int(meta["n"])
+    geo = pd.DataFrame({"region": np.asarray(meta["regions"], dtype=object)[arr["region_code"]],
+                        "utm_x": arr["utm_x"], "utm_y": arr["utm_y"]})
+    if is_main:
+        _log(ctx, f"[US train] Loaded {n:,} balanced US 2-way tiles from cache; DDP world={world}")
 
     cache = RasterPatchCache(
         regions=us_cfg.regions,
@@ -91,22 +186,19 @@ def _train_us_full(
         device=device,
         bid_dir=None,
         pad_px=tcfg.pad_px,
+        raw_npy_dir=raw_npy_dir,
     )
-    d_r, d_c, d_b, regs_np = cache.build_geo_index(df)
-    side_ae = df[list(AE_BANDS)].to_numpy(np.float32)
-    side_extra = np.nan_to_num(df[list(us_cfg.side_columns)].to_numpy(np.float32))
-    targets = df[["tr", "tn"]].to_numpy(np.float32)
-
-    mu_a, sd_a = side_ae.mean(0), side_ae.std(0) + 1e-6
-    mu_s, sd_s = side_extra.mean(0), side_extra.std(0) + 1e-6
-    sa = torch.from_numpy((side_ae - mu_a) / sd_a).to(device)
-    ss = torch.from_numpy((side_extra - mu_s) / sd_s).to(device)
-    y_t = torch.from_numpy(targets).to(device)
+    d_r, d_c, d_b, regs_np = cache.build_geo_index(geo)
+    sa = torch.from_numpy(np.ascontiguousarray(arr["sa"])).to(device)
+    ss = torch.from_numpy(np.ascontiguousarray(arr["ss"])).to(device)
+    y_t = torch.from_numpy(np.ascontiguousarray(arr["targets"])).to(device)
+    side_dim = int(meta["side_dim"])
+    del geo, arr
 
     torch.manual_seed(tcfg.seed)
     np.random.seed(tcfg.seed)
     net = FootprintViTFusion(
-        side_dim=side_extra.shape[1],
+        side_dim=side_dim,
         emb_dim=tcfg.emb_dim,
         patch_size=tcfg.patch_size,
         depth=tcfg.depth,
@@ -116,52 +208,110 @@ def _train_us_full(
     opt = torch.optim.AdamW(net.parameters(), lr=tcfg.lr, weight_decay=tcfg.weight_decay)
     loss_fn = nn.MSELoss()
 
-    n = len(df)
     all_idx = torch.arange(n, device=device)
     gen = torch.Generator(device="cpu").manual_seed(tcfg.seed)
-    history = []
+    history: list[dict[str, Any]] = []
 
-    for ep in range(tcfg.epochs):
-        net.train()
-        perm = all_idx[torch.randperm(n, generator=gen).to(device)]
-        tot_loss, nb, t_ep = 0.0, 0, time.time()
-        bar = tqdm(range(0, n, tcfg.batch_size), desc=f"US train ep {ep + 1}/{tcfg.epochs}", unit="batch", dynamic_ncols=True)
-        for b in bar:
-            ii, x = cache.gather(perm[b : b + tcfg.batch_size], d_r, d_c, d_b, regs_np)
+    # Resumable per-epoch checkpoint; only reused when the training config matches exactly.
+    last_path = ckpt_path.with_name("us_full_last.pt")
+    sig = {"n": n, "batch_size": tcfg.batch_size, "epochs": tcfg.epochs, "lr": tcfg.lr, "seed": tcfg.seed,
+           "world": world, "mode": "ddp" if ddp else "single"}
+    start_ep = 0
+    if last_path.exists():
+        st = torch.load(last_path, map_location="cpu", weights_only=False)
+        if st.get("sig") == sig:
+            net.load_state_dict(st["model"])
+            opt.load_state_dict(st["opt"])
+            gen.set_state(st["gen_state"])
+            history = st["history"]
+            start_ep = st["epoch"]
+            if is_main:
+                _log(ctx, f"[US train] Resumed from {last_path} at epoch {start_ep}/{tcfg.epochs}")
+        elif is_main:
+            _log(ctx, f"[US train] Ignoring {last_path}: config mismatch {st.get('sig')} != {sig}")
+    # Wrap after loading so DDP broadcasts identical (possibly resumed) weights from rank 0.
+    model = DDP(net, device_ids=[device.index]) if ddp else net
+    per_rank = tcfg.batch_size // world
+    if is_main:
+        _log(ctx, f"[US train] global batch {tcfg.batch_size} = {world} rank(s) x {per_rank}/GPU; epochs {start_ep + 1}..{tcfg.epochs}")
+
+    # Drop a trailing global batch smaller than `world` so every rank gets >=1 sample (keeps collectives in lockstep).
+    starts = [b for b in range(0, n, tcfg.batch_size) if min(tcfg.batch_size, n - b) >= world]
+    nb_per_ep = len(starts)
+    total_batches = nb_per_ep * tcfg.epochs
+    metrics_path = ckpt_path.with_name("metrics.jsonl")
+    log_every = 50
+
+    for ep in range(start_ep, tcfg.epochs):
+        model.train()
+        perm = all_idx[torch.randperm(n, generator=gen).to(device)]  # identical on every rank
+        tot = torch.zeros(2, device=device)  # [sum of per-batch loss, n batches], no per-step host sync
+        t_ep = time.time()
+        bar = tqdm(starts, desc=f"US train ep {ep + 1}/{tcfg.epochs}", unit="batch", dynamic_ncols=True, disable=not is_main)
+        for nb, b in enumerate(bar, start=1):
+            ii, x = cache.gather(perm[b : b + tcfg.batch_size][rank::world], d_r, d_c, d_b, regs_np)
             opt.zero_grad(set_to_none=True)
-            pred = net(x, sa[ii], ss[ii])
-            loss = loss_fn(pred, y_t[ii])
-            if not torch.isfinite(loss):
-                raise RuntimeError(f"Non-finite loss in US train epoch {ep + 1}: {loss.item()}")
+            loss = loss_fn(model(x, sa[ii], ss[ii]), y_t[ii])
             loss.backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             opt.step()
-            tot_loss += float(loss.item())
-            nb += 1
-            if nb % 200 == 0:
-                bar.set_postfix(mse=f"{tot_loss / nb:.5f}")
-        ep_mse = tot_loss / max(nb, 1)
+            tot[0] += loss.detach()
+            tot[1] += 1
+            if nb % log_every == 0 or nb == nb_per_ep:
+                red = tot.clone()
+                if ddp:
+                    dist.all_reduce(red)
+                run_mse = float(red[0] / red[1])
+                if not np.isfinite(run_mse):
+                    raise RuntimeError(f"Non-finite running loss in US train epoch {ep + 1} batch {nb}: {run_mse}")
+                if is_main:
+                    bar.set_postfix(mse=f"{run_mse:.5f}")
+                    if ctx is not None:
+                        ctx.update_progress(
+                            stage="us_train",
+                            completed=ep * nb_per_ep + nb,
+                            total=total_batches,
+                            extra={"epoch": ep + 1, "epochs": tcfg.epochs, "batch_in_epoch": nb, "batches_per_epoch": nb_per_ep,
+                                   "running_train_mse": round(run_mse, 6), "batch_size": tcfg.batch_size,
+                                   "world": world, "per_gpu_batch": per_rank, "train_n": n,
+                                   "epoch_batches_per_s": round(nb / max(time.time() - t_ep, 1e-6), 2)},
+                        )
+        ep_mse = run_mse
         ep_s = round(time.time() - t_ep, 1)
-        history.append({"epoch": ep + 1, "train_mse": ep_mse, "seconds": ep_s})
-        print(f"[US train] epoch {ep + 1}/{tcfg.epochs}: mse={ep_mse:.5f} ({ep_s}s)", flush=True)
+        rec = {"epoch": ep + 1, "train_mse": ep_mse, "seconds": ep_s, "batches": nb_per_ep, "world": world}
+        history.append(rec)
+        if is_main:
+            with open(metrics_path, "a") as fh:
+                fh.write(json.dumps(rec) + "\n")
+            tmp_last = last_path.with_suffix(".tmp.pt")
+            torch.save({"model": net.state_dict(), "opt": opt.state_dict(), "gen_state": gen.get_state(),
+                        "epoch": ep + 1, "history": history, "sig": sig}, tmp_last)
+            tmp_last.replace(last_path)
+            _log(ctx, f"[US train] epoch {ep + 1}/{tcfg.epochs}: mse={ep_mse:.5f} ({ep_s}s); checkpoint -> {last_path}")
+        if ddp:
+            dist.barrier()
 
-    payload = {
-        "model": {k: v.cpu() for k, v in net.state_dict().items()},
-        "mu_a": mu_a,
-        "sd_a": sd_a,
-        "mu_s": mu_s,
-        "sd_s": sd_s,
-        "side_dim": int(side_extra.shape[1]),
-        "level": "tile",
-        "task": "2way",
-        "balance_strategy": "tile_balance",
-        "use_rings": True,
-        "train_n": n,
-        "history": history,
-    }
-    tmp = ckpt_path.with_suffix(".tmp.pt")
-    torch.save(payload, tmp)
-    tmp.replace(ckpt_path)
+    if is_main:
+        payload = {
+            "model": {k: v.cpu() for k, v in net.state_dict().items()},
+            "mu_a": mu_a,
+            "sd_a": sd_a,
+            "mu_s": mu_s,
+            "sd_s": sd_s,
+            "side_dim": side_dim,
+            "level": "tile",
+            "task": "2way",
+            "balance_strategy": "tile_balance",
+            "use_rings": True,
+            "train_n": n,
+            "history": history,
+            "train_world": world,
+        }
+        tmp = ckpt_path.with_suffix(".tmp.pt")
+        torch.save(payload, tmp)
+        tmp.replace(ckpt_path)
+    if ddp:
+        dist.barrier()
     return {"train_n": n, "history": history, "ckpt": str(ckpt_path)}
 
 
@@ -174,7 +324,6 @@ def _eval_india_zero_shot(
     """Evaluate US-trained model zero-shot on all 10 India cities + tag GHSL SMOD."""
     device = torch.device(device_str)
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-    ind_base = Path("outputs/week21_india_ae_s2/latest/checkpoints").resolve()
     ind_cfg = PipelineConfig(
         level="tile",
         task="2way",
@@ -196,7 +345,7 @@ def _eval_india_zero_shot(
 
     cache = RasterPatchCache(
         regions=INDIA_REGIONS,
-        ae_rasters_dir=ind_base / "aef",
+        ae_rasters_dir=PathsConfig().resolved().ae_rasters_dir,
         level="tile",
         device=device,
         bid_dir=None,
@@ -242,7 +391,7 @@ def _eval_india_zero_shot(
     smod_l2 = np.empty(n, dtype=object)
     for reg in INDIA_REGIONS:
         m = (preds["region"] == reg).to_numpy()
-        with rasterio.open(ind_base / "aef" / f"{reg}.tif") as src:
+        with rasterio.open(PathsConfig().resolved().ae_rasters_dir / f"{reg}.tif") as src:
             crs = str(src.crs)
         c, l1, l2 = tagger.tag_points(preds.loc[m, "utm_x"].to_numpy(), preds.loc[m, "utm_y"].to_numpy(), src_crs=crs)
         smod_code[m] = c
@@ -282,14 +431,11 @@ def _plot_smod(smod_df: pd.DataFrame, out_png: Path) -> None:
     plt.close(fig)
 
 
-def main() -> None:
-    import argparse
+US_RUNS_BASE = Path("outputs/clean_pipeline/loco_us_to_india_tile_2way_tile_balance")
 
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--reuse-ckpt", type=Path, default=None, help="Reuse an already-trained US full model checkpoint")
-    args = ap.parse_args()
 
-    us_prep_dir = Path("outputs/clean_pipeline/preprocess_tile_3way_tile_balance/latest").resolve()
+def _us_cfgs(batch_size: int) -> tuple[Path, PipelineConfig, TrainConfig]:
+    us_prep_dir = (PathsConfig().resolved().data_root / "preprocessed" / "preprocess_tile_3way_tile_balance" / "latest").resolve()
     us_cfg = PipelineConfig(
         level="tile",
         task="2way",
@@ -298,40 +444,111 @@ def main() -> None:
         use_rings=True,
         paths=PathsConfig().resolved(),
     )
-    tcfg = TrainConfig(epochs=3, batch_size=256)
+    return us_prep_dir, us_cfg, TrainConfig(epochs=3, batch_size=batch_size)
+
+
+def _ddp_train_main(run_dir: Path, batch_size: int) -> None:
+    """Entry point for each torchrun rank: one process per GPU."""
+    local_rank = int(os.environ["LOCAL_RANK"])
+    torch.cuda.set_device(local_rank)
+    dist.init_process_group("nccl")
+    try:
+        us_prep_dir, us_cfg, tcfg = _us_cfgs(batch_size)
+        ckpt_path = run_dir / "us_full_model.pt"
+        if dist.get_rank() == 0:
+            # Separate tagged files (progress_train.json, job_train.log, failures_train.jsonl, DONE_train)
+            # so the parent's progress.json is never written by two processes.
+            tctx = RunContext(base_dir=run_dir.parent, run_dir=run_dir, tag="train",
+                              launch_meta={"world": dist.get_world_size(), "batch_size": batch_size})
+            with tctx:
+                info = _train_us_full(us_prep_dir, us_cfg, tcfg, ckpt_path, device_str=f"cuda:{local_rank}", ctx=tctx)
+                tctx.mark_done({"train_n": info["train_n"], "history": info["history"], "ckpt": info["ckpt"],
+                                "world": dist.get_world_size()})
+        else:
+            _train_us_full(us_prep_dir, us_cfg, tcfg, run_dir / "us_full_model.pt", device_str=f"cuda:{local_rank}")
+    finally:
+        dist.destroy_process_group()
+
+
+def _launch_ddp_training(ctx: RunContext, gpus: int, batch_size: int) -> dict[str, Any]:
+    """Run US training as `torchrun --nproc_per_node=gpus` in a child process; block until it exits."""
+    out = ctx.run_dir / "train_ddp.out"
+    cmd = [sys.executable, "-m", "torch.distributed.run", "--standalone", f"--nproc_per_node={gpus}",
+           str(Path(__file__).resolve()), "--ddp-train", "--run-dir", str(ctx.run_dir), "--batch-size", str(batch_size)]
+    ctx.log(f"Launching DDP US training: {' '.join(cmd)} (log -> {out})", stage="loco")
+    env = {**os.environ, "OMP_NUM_THREADS": os.environ.get("OMP_NUM_THREADS", "4")}
+    with open(out, "a") as fh:
+        rc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, env=env).returncode
+    if rc != 0:
+        tail = "".join(out.read_text(errors="replace").splitlines(keepends=True)[-40:])
+        raise RuntimeError(f"DDP training failed (exit {rc}); last lines of {out}:\n{tail}")
+    ck = torch.load(ctx.run_dir / "us_full_model.pt", map_location="cpu", weights_only=False)
+    return {"train_n": int(ck["train_n"]), "history": ck["history"]}
+
+
+def main() -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--gpus", type=int, default=torch.cuda.device_count() or 1, help="DDP world size (one rank per GPU)")
+    ap.add_argument("--batch-size", type=int, default=256, help="Global batch size, split evenly across DDP ranks")
+    ap.add_argument("--prep-workers", type=int, default=0, help="India preprocessing workers (0 = auto-size from free RAM/cores)")
+    ap.add_argument("--ind-prep-dir", type=Path, default=None, help="India preprocessing run dir to reuse/resume (per-city checkpoints)")
+    ap.add_argument("--resume-dir", type=Path, default=None, help="Reopen an earlier run dir (resumes us_full_last.pt / skips finished training)")
+    ap.add_argument("--reuse-ckpt", type=Path, default=None, help="Reuse an already-trained US full model checkpoint")
+    ap.add_argument("--ddp-train", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--run-dir", type=Path, default=None, help=argparse.SUPPRESS)
+    args = ap.parse_args()
+
+    if args.ddp_train:
+        _ddp_train_main(args.run_dir.resolve(), args.batch_size)
+        return
+
+    _, _, tcfg = _us_cfgs(args.batch_size)
+    if args.batch_size % args.gpus:
+        raise SystemExit(f"--batch-size {args.batch_size} must be divisible by --gpus {args.gpus}")
 
     ctx = RunContext(
-        base_dir=Path("outputs/clean_pipeline/loco_us_to_india_tile_2way_tile_balance").resolve(),
-        launch_meta={"direction": "USA->IND", "level": "tile", "task": "2way", "balance_strategy": "tile_balance"},
+        base_dir=US_RUNS_BASE.resolve(),
+        run_dir=args.resume_dir.resolve() if args.resume_dir else None,
+        launch_meta={"direction": "USA->IND", "level": "tile", "task": "2way", "balance_strategy": "tile_balance",
+                     "gpus": args.gpus, "batch_size": args.batch_size, "mode": "ddp"},
     )
     with ctx:
-        ckpt_path = args.reuse_ckpt.resolve() if args.reuse_ckpt else (ctx.run_dir / "us_full_model.pt")
-        if args.reuse_ckpt and ckpt_path.exists():
-            ctx.log(f"Reusing trained US model checkpoint -> {ckpt_path}", stage="loco")
-            train_info = {"train_n": int(torch.load(ckpt_path, map_location="cpu", weights_only=False)["train_n"])}
-            ind_prep_dir = _preprocess_india(None)
+        if args.prep_workers > 0:
+            prep_workers, why = args.prep_workers, "set by --prep-workers"
         else:
-            ctx.log("Launching parallel Stage 1: India tile_balance preprocessing (4 CPUs) + US full ViT training (cuda:0)", stage="loco")
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                ind_fut = pool.submit(_preprocess_india, None)
-                train_info = _train_us_full(us_prep_dir, us_cfg, tcfg, ckpt_path, device_str="cuda:0")
-                ctx.log(f"US full training done ({train_info['train_n']:,} tiles). Waiting for India preprocessing...", stage="loco")
-                ind_prep_dir = ind_fut.result()
+            prep_workers, why = _auto_prep_workers(len(INDIA_REGIONS))
+        ind_prep_req = args.ind_prep_dir.resolve() if args.ind_prep_dir else (
+            Path("outputs/clean_pipeline/preprocess_tile_2way_tile_balance").resolve()
+            / datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S"))
+        ctx.log(f"India preprocessing: {prep_workers} workers ({why}); dir={ind_prep_req}", stage="loco")
+        ctx.update_progress(stage="stage1", completed=0, total=None,
+                            extra={"prep_workers": prep_workers, "ind_prep_dir": str(ind_prep_req), "gpus": args.gpus})
+
+        ckpt_path = args.reuse_ckpt.resolve() if args.reuse_ckpt else (ctx.run_dir / "us_full_model.pt")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            ind_fut = pool.submit(_preprocess_india, ind_prep_req, prep_workers)
+            if ckpt_path.exists():
+                ctx.log(f"Using existing trained US model -> {ckpt_path}", stage="loco")
+                train_info = {"train_n": int(torch.load(ckpt_path, map_location="cpu", weights_only=False)["train_n"])}
+            else:
+                train_info = _launch_ddp_training(ctx, args.gpus, args.batch_size)
+            ctx.log(f"US full training done ({train_info['train_n']:,} tiles). Waiting for India preprocessing...", stage="loco")
+            ctx.update_progress(stage="wait_india_prep", completed=0, total=None,
+                                extra={"ind_prep_dir": str(ind_prep_req), "train_n": train_info["train_n"]})
+            ind_prep_dir = ind_fut.result()
         ctx.log(f"India preprocessing complete -> {ind_prep_dir}", stage="loco")
 
         # Stage 2: Zero-shot India ViT evaluation + SMOD tagging
+        ctx.update_progress(stage="india_eval", completed=0, total=None, extra={"ind_prep_dir": str(ind_prep_dir)})
         preds = _eval_india_zero_shot(ind_prep_dir, ckpt_path, tcfg, device_str="cuda:0")
         preds_path = ctx.run_dir / "india_oof_preds.parquet"
         preds.to_parquet(preds_path, index=False)
 
         # Stage 3: GHSL 2-way baseline on the exact same India tiles
-        ind_base = Path("outputs/week21_india_ae_s2/latest/checkpoints").resolve()
+        ctx.update_progress(stage="ghsl_baseline", completed=0, total=None, extra={"india_eval_n": len(preds)})
         ind_paths = PathsConfig(
-            overture_dir=ind_base / "overture",
-            ae_rasters_dir=ind_base / "aef",
-            s2_mosaics_dir=ind_base / "s2",
-            ghsl_built_s_dir=Path("data/ghsl/built_s_tiles").resolve(),
-            ghsl_nres_dir=Path("data/ghsl/built_s_nres_tiles").resolve(),
             outputs_dir=Path("outputs/clean_pipeline").resolve(),
         ).resolved()
         ind_ghsl_cfg = PipelineConfig(level="tile", task="2way", balance_strategy="tile_balance", regions=INDIA_REGIONS, paths=ind_paths)

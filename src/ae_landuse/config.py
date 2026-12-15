@@ -1,9 +1,13 @@
 """Centralized constants and validated immutable configuration dataclasses."""
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+
+from ae_landuse.embeddings.base import DEFAULT_EMBEDDING
+from ae_landuse.embeddings.base import get as get_embedding
 
 Level = Literal["footprint", "tile"]
 Task = Literal["2way", "3way"]
@@ -138,23 +142,35 @@ class PathsConfig:
     ghsl_nres_dir: Path | None = None
     ghsl_smod_path: Path | None = None
     outputs_dir: Path | None = None
+    embedding: str | None = None  # embedding source (ae_landuse.embeddings); None = $AE_LANDUSE_EMBEDDING or alphaearth
 
     def resolved(self) -> "PathsConfig":
         r = Path(self.root).resolve()
-        d = Path(self.data_root).resolve() if self.data_root is not None else (r / "pipeline_data")
+        # $AE_LANDUSE_DATA_ROOT relocates the data tree (e.g. a /scratch working copy); default <repo>/pipeline_data
+        env_root = os.environ.get("AE_LANDUSE_DATA_ROOT")
+        d = (Path(self.data_root) if self.data_root is not None else Path(env_root) if env_root else r / "pipeline_data").resolve()
         raw = d / "raw"
+        emb = get_embedding(self.embedding)
+        # AlphaEarth keeps every existing path; other sources get their own raw dir and outputs root
+        out_default = r / "outputs" / ("clean_pipeline" if emb.name == DEFAULT_EMBEDDING else f"clean_pipeline_{emb.name}")
         return PathsConfig(
             root=r,
             data_root=d,
             overture_dir=self.overture_dir or (raw / "overture"),
-            ae_rasters_dir=self.ae_rasters_dir or (raw / "alphaearth" / "rasters"),
+            ae_rasters_dir=self.ae_rasters_dir or (raw / emb.raw_subdir / "rasters"),
             ae_index_path=self.ae_index_path or (raw / "alphaearth" / "aef_index_2024_us.parquet"),
             s2_mosaics_dir=self.s2_mosaics_dir or (raw / "sentinel2"),
             ghsl_built_s_dir=self.ghsl_built_s_dir or (raw / "ghsl" / "built_s_tiles"),
             ghsl_nres_dir=self.ghsl_nres_dir or (raw / "ghsl" / "built_s_nres_tiles"),
             ghsl_smod_path=self.ghsl_smod_path or (raw / "ghsl" / "smod" / "GHS_SMOD_E2025_GLOBE_R2023A_54009_1000_V2_0.tif"),
-            outputs_dir=self.outputs_dir or (r / "outputs" / "clean_pipeline"),
+            outputs_dir=self.outputs_dir or out_default,
+            embedding=emb.name,
         )
+
+    @property
+    def chip_kind(self) -> str:
+        """Sub-directory of raw/chips/<region>/ holding this embedding's int8 (64, S, S) chips."""
+        return get_embedding(self.embedding).chip_kind
 
 
 @dataclass(frozen=True)
@@ -168,10 +184,14 @@ class PipelineConfig:
     use_rings: bool = True
     seed: int = 42
     paths: PathsConfig = field(default_factory=lambda: PathsConfig().resolved())
+    s2_level: Level | None = None  # S2 feature set; None = same as `level` (e.g. footprint masks + tile-level S2)
+    use_s2: bool = True  # False: no S2 columns in the side vector (rings, if on, remain)
 
     def __post_init__(self) -> None:
         if self.level not in ("footprint", "tile"):
             raise ValueError(f"level must be 'footprint' or 'tile', got {self.level!r}")
+        if self.s2_level not in (None, "footprint", "tile"):
+            raise ValueError(f"s2_level must be None, 'footprint' or 'tile', got {self.s2_level!r}")
         if self.task not in ("2way", "3way"):
             raise ValueError(f"task must be '2way' or '3way', got {self.task!r}")
         if self.balance_strategy not in ("area_balance", "tile_balance", "country_tile_balance"):
@@ -189,11 +209,11 @@ class PipelineConfig:
 
     @property
     def s2_columns(self) -> tuple[str, ...]:
-        return S2_FOOTPRINT_COLS if self.level == "footprint" else S2_TILE_COLS
+        return S2_FOOTPRINT_COLS if (self.s2_level or self.level) == "footprint" else S2_TILE_COLS
 
     @property
     def side_columns(self) -> tuple[str, ...]:
-        cols = list(self.s2_columns)
+        cols = list(self.s2_columns) if self.use_s2 else []
         if self.use_rings:
             cols.extend(RING_COLS)
         return tuple(cols)

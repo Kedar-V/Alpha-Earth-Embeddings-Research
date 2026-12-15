@@ -29,6 +29,22 @@ The exact metrics and checkpoint strategy depend on the task.
 
 ---
 
+## Required: monitor every 10 minutes after launch
+
+Submitting a job is not the end of the task. After launch, and for as long as the job runs:
+
+1. **Schedule a check-in every 10 minutes** (e.g. `send_later` with `delay_minutes: 10`, or the session's equivalent), and reschedule at the end of every check until the job reaches DONE or FAILED. Each check-in prompt must name the PID, run dir, log, and progress files so the check is self-contained. Cancel or ignore stale check-ins for jobs that were deliberately stopped or replaced.
+2. **Every report must include:**
+   - the current time in both **EST and PST** (`TZ=America/New_York date; TZ=America/Los_Angeles date`), and every clock time in the report (ETAs, next check-in, stage start/finish) given in both zones, e.g. "4:45 PM EST / 1:45 PM PST";
+   - stage and progress (completed / total, %), rate, and an **ETA** — computed from the live rate of the current stage, not the whole-job average; say when an ETA is not yet estimable and when it will be;
+   - **intermediate results** available so far (e.g. per-epoch loss, per-city / per-fold metrics, rows written, items collected) — not just liveness;
+   - resource use (GPU util/mem, RAM free, worker RSS) and any stall signals;
+   - failures since the last check.
+3. **Fix failures, don't just report them.** Diagnose from the log/traceback, fix the cause, and resume from the latest checkpoint (never from scratch when resumable state exists). Then report what failed, the root cause, the fix, and the evidence the job is progressing again. Ask the user first only for risky or irreversible actions.
+4. Keep check-ins quick and non-blocking: read progress/log files and `nvidia-smi`/`free`; do not run long foreground commands during a check.
+
+---
+
 ## Universal progress tracking
 
 Every long-running job should record:

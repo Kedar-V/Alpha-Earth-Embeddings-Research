@@ -1,4 +1,4 @@
-"""FootprintViTFusion: 16x16 AlphaEarth patch ViT + late fusion of AE mean and side features (S2 + optional rings)."""
+"""FootprintViTFusion: 16x16 embedding patch ViT + late fusion of AE mean and side features (S2 + optional rings)."""
 from __future__ import annotations
 
 import torch
@@ -7,7 +7,7 @@ import torch.nn.functional as F
 
 
 class FootprintViTFusion(nn.Module):
-    """ViT over 65-channel (64 AE + 1 mask) 16x16 grid with late fusion of AE mean (64) + side vector."""
+    """ViT over a (in_bands + 1 mask)-channel 16x16 grid with late fusion of AE mean (64) + side vector."""
 
     def __init__(
         self,
@@ -19,6 +19,7 @@ class FootprintViTFusion(nn.Module):
         depth: int = 4,
         heads: int = 4,
         dropout: float = 0.1,
+        in_bands: int = 64,
     ) -> None:
         super().__init__()
         if grid_size % patch_size != 0:
@@ -26,7 +27,7 @@ class FootprintViTFusion(nn.Module):
         self.patch_size = patch_size
         self.n_patches = (grid_size // patch_size) ** 2
 
-        self.proj = nn.Conv2d(65, emb_dim, kernel_size=patch_size, stride=patch_size)
+        self.proj = nn.Conv2d(in_bands + 1, emb_dim, kernel_size=patch_size, stride=patch_size)
         self.cls = nn.Parameter(torch.zeros(1, 1, emb_dim))
         self.pos = nn.Parameter(torch.zeros(1, 1 + self.n_patches, emb_dim))
 

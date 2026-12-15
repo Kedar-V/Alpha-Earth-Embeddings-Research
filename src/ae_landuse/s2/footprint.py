@@ -129,39 +129,47 @@ class FootprintS2Extractor(BaseS2Extractor):
             raise ValueError("FootprintS2Extractor requires `bidx` column on `tiles`")
 
         need = sorted(set(tiles["bidx"].astype(int)))
-        rows: dict[int, dict[str, float]] = {}
-
         with rasterio.open(self.mosaic_path(region)) as ds:
-            trm = pyproj.Transformer.from_crs("EPSG:4326", ds.crs, always_xy=True)
-            for bidx in need:
-                row = buildings.loc[bidx]
-                geom = shapely.from_wkt(row["wkt"])
-                minx, miny, maxx, maxy = geom.bounds
-                xs, ys = trm.transform([minx, maxx, minx, maxx], [miny, miny, maxy, maxy])
-                rb = (min(xs), min(ys), max(xs), max(ys))
-                win = from_bounds(*rb, transform=ds.transform)
-                if win.width < 8 or win.height < 8:
-                    cx, cy = 0.5 * (rb[0] + rb[2]), 0.5 * (rb[1] + rb[3])
-                    pad = max(ds.res[0] * 8.0, 0.5 * (rb[2] - rb[0]), 0.5 * (rb[3] - rb[1]))
-                    win = from_bounds(cx - pad, cy - pad, cx + pad, cy + pad, transform=ds.transform)
-                chip = ds.read(window=win, boundless=True, fill_value=0).astype(np.float32)
-                area_m2 = float(row["area"])
-                compact = float(row["compactness"])
-                if (chip[2] > 0).sum() >= 4:
-                    rows[bidx] = features_from_chip(chip[0], chip[1], chip[2], chip[3], area_m2, compact)
-                else:
-                    equiv = float(2.0 * np.sqrt(max(area_m2, 0.0) / np.pi))
-                    empty = {k: float("nan") for k in S2_FOOTPRINT_COLS}
-                    empty.update(
-                        fp_area_m2=area_m2,
-                        fp_equiv_diam_m=equiv,
-                        fp_compactness=compact,
-                        s2_ok=0.0,
-                        s2_n_pix=0.0,
-                    )
-                    rows[bidx] = empty
+            rows = building_features(ds, buildings, need, label=region)
 
         per_bldg = pd.DataFrame.from_dict(rows, orient="index")[list(S2_FOOTPRINT_COLS)].astype(np.float32)
         joined = tiles[["bidx"]].join(per_bldg, on="bidx")[list(S2_FOOTPRINT_COLS)]
         joined.index = tiles.index
         return joined
+
+
+def building_features(ds, buildings: pd.DataFrame, bidxs, label: str = "") -> dict[int, dict[str, float]]:
+    """16 S2 + shape features for buildings `bidxs` (index labels of `buildings`: wkt in EPSG:4326, area, compactness),
+    read from any open BGRN dataset `ds` (a region mosaic, or an in-memory chip with its geotransform)."""
+    import sys
+    import time
+
+    trm = pyproj.Transformer.from_crs("EPSG:4326", ds.crs, always_xy=True)
+    rows: dict[int, dict[str, float]] = {}
+    t0, n_need = time.time(), len(bidxs)
+    for i, bidx in enumerate(bidxs):
+        if i and i % 20000 == 0:  # per-building loop can run for many minutes; keep it observable
+            rate = i / (time.time() - t0)
+            print(f"[footprint_s2] {label}: {i:,}/{n_need:,} buildings, {rate:.0f}/s, "
+                  f"eta {(n_need - i) / rate / 60:.1f} min", file=sys.stderr, flush=True)
+        row = buildings.loc[bidx]
+        geom = shapely.from_wkt(row["wkt"])
+        minx, miny, maxx, maxy = geom.bounds
+        xs, ys = trm.transform([minx, maxx, minx, maxx], [miny, miny, maxy, maxy])
+        rb = (min(xs), min(ys), max(xs), max(ys))
+        win = from_bounds(*rb, transform=ds.transform)
+        if win.width < 8 or win.height < 8:
+            cx, cy = 0.5 * (rb[0] + rb[2]), 0.5 * (rb[1] + rb[3])
+            pad = max(ds.res[0] * 8.0, 0.5 * (rb[2] - rb[0]), 0.5 * (rb[3] - rb[1]))
+            win = from_bounds(cx - pad, cy - pad, cx + pad, cy + pad, transform=ds.transform)
+        chip = ds.read(window=win, boundless=True, fill_value=0).astype(np.float32)
+        area_m2 = float(row["area"])
+        compact = float(row["compactness"])
+        if (chip[2] > 0).sum() >= 4:
+            rows[int(bidx)] = features_from_chip(chip[0], chip[1], chip[2], chip[3], area_m2, compact)
+        else:
+            equiv = float(2.0 * np.sqrt(max(area_m2, 0.0) / np.pi))
+            empty = {k: float("nan") for k in S2_FOOTPRINT_COLS}
+            empty.update(fp_area_m2=area_m2, fp_equiv_diam_m=equiv, fp_compactness=compact, s2_ok=0.0, s2_n_pix=0.0)
+            rows[int(bidx)] = empty
+    return rows

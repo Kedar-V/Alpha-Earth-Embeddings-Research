@@ -132,6 +132,26 @@ class GHSLPipeline:
             preds = pd.concat(frames, ignore_index=True)
             return self._save_results(preds)
 
+    def sample_frame(self, tiles: pd.DataFrame) -> pd.DataFrame:
+        """GHSL 2-way shares (pr, pn) at arbitrary tile centres (region, utm_x, utm_y); NaN where GHSL has no data.
+
+        Row order and count are preserved (no tiles dropped), so coverage can be reported on frozen cohorts.
+        """
+        out = tiles.copy()
+        out["pr"] = np.nan
+        out["pn"] = np.nan
+        with DualGHSLMosaic.open(self.paths.ghsl_built_s_dir, self.paths.ghsl_nres_dir) as mosaic:
+            from ae_landuse.eval.chip_source import region_crs
+
+            for region, idx in out.groupby("region", sort=True).groups.items():
+                crs = region_crs(self.paths, region)  # AE raster CRS, or the chip grid CRS for chipped regions
+                tr = pyproj.Transformer.from_crs(crs, MOLLWEIDE_CRS, always_xy=True)
+                mx, my = tr.transform(out.loc[idx, "utm_x"].to_numpy(np.float64), out.loc[idx, "utm_y"].to_numpy(np.float64))
+                pr, pn, ok = mosaic.sample_points(mx, my)
+                out.loc[idx, "pr"] = np.where(ok, pr, np.nan).astype(np.float32)
+                out.loc[idx, "pn"] = np.where(ok, pn, np.nan).astype(np.float32)
+        return out
+
     def evaluate_table(self, ghsl_tiles: pd.DataFrame) -> tuple[dict[str, Any], pd.DataFrame]:
         """Score an already-assembled GHSL DataFrame containing (region, tc, tr, tn, pr, pn)."""
         with self.ctx:

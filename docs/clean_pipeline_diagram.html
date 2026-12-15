@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AE land-use clean pipeline — block diagram & audit</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{
+    --bg:#f7f7f5; --panel:#ffffff; --ink:#1d1f23; --muted:#5d6470; --line:#c9ccd2;
+    --data:#2f6db5; --grid:#7a4fb3; --lab:#b5651d; --bal:#2e8b57; --feat:#0f7c8c;
+    --two:#2f6db5; --three:#c0392b; --model:#444b57; --eval:#8a6d00;
+    --hi:#fff6d6; --warn:#c0392b; --note:#8a6d00; --ok:#2e8b57;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#15171b; --panel:#1f2228; --ink:#e8eaed; --muted:#a0a7b3; --line:#3a3f48; --hi:#3a3420; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+  header{padding:18px 24px 6px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px}
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap;padding:8px 24px 0}
+  .toolbar button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:16px;padding:5px 12px;cursor:pointer;font-size:13px}
+  .toolbar button.on{border-color:var(--ink);font-weight:600}
+  .wrap{display:grid;grid-template-columns:minmax(560px,1fr) 440px;gap:20px;padding:14px 24px 40px}
+  @media (max-width:1100px){.wrap{grid-template-columns:1fr}.side{position:static!important;max-height:none!important}}
+  .flow{display:flex;flex-direction:column;align-items:stretch;gap:0}
+  .stage{position:relative;margin:0 0 26px}
+  .stage:not(:last-child)::after{content:"";position:absolute;left:50%;bottom:-24px;width:2px;height:20px;background:var(--line)}
+  .stage:not(:last-child)::before{content:"";position:absolute;left:calc(50% - 5px);bottom:-26px;border:6px solid transparent;border-top-color:var(--line);border-bottom:0}
+  .slabel{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 6px 2px}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  .row>.blk{flex:1 1 0;min-width:150px}
+  .blk{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--c,var(--line));border-radius:8px;padding:9px 11px;cursor:pointer;transition:box-shadow .12s,transform .12s,opacity .15s}
+  .blk:hover{box-shadow:0 2px 10px rgba(0,0,0,.12);transform:translateY(-1px)}
+  .blk.sel{outline:2px solid var(--c);background:var(--hi)}
+  .blk.dim{opacity:.28}
+  .blk h3{margin:0 0 2px;font-size:14px}
+  .blk p{margin:0;color:var(--muted);font-size:12.5px}
+  .blk .badge{float:right;font-size:11px;border-radius:10px;padding:1px 7px;margin-left:6px;color:#fff;background:var(--warn)}
+  .blk .badge.note{background:var(--note)}
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .lane{border:1px dashed var(--line);border-radius:10px;padding:10px;position:relative}
+  .lane .lt{font-weight:700;font-size:12.5px;margin-bottom:6px}
+  .lane.two .lt{color:var(--two)} .lane.three .lt{color:var(--three)}
+  .lane .blk+.blk{margin-top:8px}
+  .side{position:sticky;top:12px;align-self:start;max-height:calc(100vh - 24px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+  .side h2{margin:0 0 4px;font-size:17px}
+  .side .kind{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+  .side ul{padding-left:18px;margin:6px 0}
+  .side li{margin:3px 0}
+  .side code,.blk code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;background:rgba(127,127,127,.13);padding:0 3px;border-radius:3px}
+  .side table{border-collapse:collapse;width:100%;font-size:12.5px;margin:6px 0}
+  .side th,.side td{border-bottom:1px solid var(--line);padding:3px 5px;text-align:right}
+  .side th:first-child,.side td:first-child{text-align:left}
+  .finding{border-left:4px solid var(--warn);padding:4px 8px;margin:8px 0;background:rgba(192,57,43,.06);border-radius:4px}
+  .finding.note{border-color:var(--note);background:rgba(138,109,0,.07)}
+  .finding.ok{border-color:var(--ok);background:rgba(46,139,87,.07)}
+  .finding b{display:block;font-size:12.5px}
+  .refs{font-size:12px;color:var(--muted);margin-top:10px}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);padding:4px 24px 0}
+  .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px;background:var(--c)}
+</style>
+</head>
+<body>
+<header>
+  <h1>AlphaEarth land-use: clean modular pipeline</h1>
+  <div class="sub">This is a top-down audit of <code>src/ae_landuse</code>, covering the 10 US metros at tile level. Click any block for details, code references, numbers and audit findings. LOCO is not covered here.</div>
+</header>
+<div class="toolbar" role="group" aria-label="Highlight path">
+  <button data-path="all" class="on">Show all</button>
+  <button data-path="two">Highlight 2-way path</button>
+  <button data-path="three">Highlight 3-way path</button>
+  <button data-path="audit">Blocks with audit findings</button>
+</div>
+<div class="legend">
+  <span style="--c:var(--data)">Data collection</span>
+  <span style="--c:var(--grid)">Grid overlay</span>
+  <span style="--c:var(--lab)">Labels</span>
+  <span style="--c:var(--bal)">Balancing</span>
+  <span style="--c:var(--feat)">Features</span>
+  <span style="--c:var(--model)">Model / training</span>
+  <span style="--c:var(--eval)">Evaluation</span>
+  <span style="--c:var(--warn)">● finding</span>
+</div>
+
+<div class="wrap">
+  <div class="flow" id="flow">
+
+    <div class="stage">
+      <div class="slabel">1 · Data collection (<code>ae-landuse fetch</code>)</div>
+      <div class="row">
+        <div class="blk" data-id="overture" style="--c:var(--data)"><h3>Overture buildings</h3><p>Polygons + class, release 2026-10-21</p></div>
+        <div class="blk" data-id="ae" style="--c:var(--data)"><h3>AlphaEarth 2024</h3><p>64-band int8, 10 m UTM</p></div>
+        <div class="blk" data-id="s2" style="--c:var(--data)"><h3>Sentinel-2 L2A 2018</h3><p>B,G,R,NIR mosaic, Jun–Sep, &lt;20% cloud</p></div>
+        <div class="blk" data-id="ghsl" style="--c:var(--data)"><h3>GHSL R2023A</h3><p>BUILT-S, BUILT-S-NRES 10 m; SMOD 1 km</p></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="slabel">2 · Grid overlay: AE 10 m UTM pixel = master grid</div>
+      <div class="row">
+        <div class="blk" data-id="grid_fp" style="--c:var(--grid)"><h3>Footprints → AE grid</h3><p>Rasterise kept buildings → building-ID raster</p></div>
+        <div class="blk" data-id="grid_s2" style="--c:var(--grid)"><h3>S2 → AE grid</h3><p>Sample at tile centre (same UTM, 10 m)</p></div>
+        <div class="blk" data-id="grid_ghsl" style="--c:var(--grid)"><h3>GHSL → AE grid</h3><p>Tile centre UTM → Mollweide, point sample</p></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="slabel">3 · Tile labels (<code>LabelBuilder</code>)</div>
+      <div class="row">
+        <div class="blk" data-id="labels" style="--c:var(--lab)"><h3>Soft shares + hard class per 10 m tile</h3><p>tr, tn = exact res/nres footprint cover of the 10×10 m cell; tc = empty if tr+tn&lt;0.15 else argmax; drop tiles touching unknown-class buildings</p></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="slabel">4 · Balancing at tile level (<code>tile_balance</code>)</div>
+      <div class="row">
+        <div class="blk" data-id="balance" style="--c:var(--bal)"><h3>Per-city 1:1 res : nres</h3><p>Keep all labelled buildings, then randomly subsample the majority class to n = min(res, nres) per metro (seed 42)</p></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="slabel">5 · Preprocessing & feature creation (<code>ae-landuse preprocess</code>)</div>
+      <div class="row">
+        <div class="blk" data-id="f_ae" style="--c:var(--feat)"><h3>Centre AE (64)</h3><p>Dequantised embedding at the tile pixel</p></div>
+        <div class="blk" data-id="f_patch" style="--c:var(--feat)"><h3>AE patch 16×16×65</h3><p>160 m window + mask, gathered on GPU</p></div>
+        <div class="blk" data-id="f_rings" style="--c:var(--feat)"><h3>AE rings (384)</h3><p>mean+std × 64 at 0–50, 50–100, 100–200 m</p></div>
+        <div class="blk" data-id="f_s2" style="--c:var(--feat)"><h3>S2 tile feats (10)</h3><p>centre pixel + 5×5 window</p></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="slabel">6 · Task split</div>
+      <div class="split">
+        <div class="lane two" data-lane="two">
+          <div class="lt">2-way · res vs nres</div>
+          <div class="blk" data-id="two_data" data-path="two" style="--c:var(--two)"><h3>Balanced res + nres tiles</h3><p>1,154,498 tiles (577,249 each)</p></div>
+        </div>
+        <div class="lane three" data-lane="three">
+          <div class="lt">3-way · res vs nres vs empty</div>
+          <div class="blk" data-id="three_empty" data-path="three" style="--c:var(--three)"><h3>+ Empty tile sampler</h3><p>Random AE pixels in the bbox with tr+tn&lt;0.15 and no unknown overlap; n_empty = n_res (1:1:1)</p></div>
+          <div class="blk" data-id="three_data" data-path="three" style="--c:var(--three)"><h3>Balanced 3-class tiles</h3><p>1,731,747 tiles (577,249 each)</p></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="slabel">7 · Model: ViT + S2 + rings (<code>FootprintViTFusion</code>)</div>
+      <div class="row">
+        <div class="blk" data-id="model" style="--c:var(--model)"><h3>ViT over AE patch, late fusion with centre AE + S2 + rings</h3><p>16×16×65 → 4×4 patches → 4-layer ViT (d=128) → [CLS 128 ‖ AE 64 ‖ side 394] → MLP 256 → (p̂_res, p̂_nres)</p></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="slabel">8 · Training (<code>ae-landuse train</code>, same loop for both tasks)</div>
+      <div class="split">
+        <div class="lane two"><div class="lt">2-way</div>
+          <div class="blk" data-id="train_two" data-path="two" style="--c:var(--two)"><h3>MSE on (tr, tn)</h3><p>Class = res if p̂_res ≥ p̂_nres</p></div>
+        </div>
+        <div class="lane three"><div class="lt">3-way</div>
+          <div class="blk" data-id="train_three" data-path="three" style="--c:var(--three)"><h3>MSE on (tr, tn), empties ≈ (0,0)</h3><p>Class = empty if p̂_res+p̂_nres &lt; 0.15, else argmax</p></div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div class="blk" data-id="train_loop" style="--c:var(--model)"><h3>Training loop</h3><p>AdamW 3e-4, wd 1e-4, batch 256, 3 epochs; 10 folds sharded over 8 GPUs</p></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <div class="slabel">9 · Evaluation: LORO, USA only</div>
+      <div class="row">
+        <div class="blk" data-id="loro" style="--c:var(--eval)"><h3>Leave-one-region-out (10 folds)</h3><p>Train on 9 metros, predict the held-out metro; out-of-fold predictions for all 10</p></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div class="blk" data-id="metrics" style="--c:var(--eval)"><h3>Metrics</h3><p>soft MAE = ½(MAE_res+MAE_nres) and macro F1; per metro + pooled</p></div>
+        <div class="blk" data-id="ghsl_base" style="--c:var(--eval)"><h3>GHSL baseline</h3><p>Same tiles, same metrics, no training</p></div>
+      </div>
+    </div>
+
+  </div>
+
+  <aside class="side" id="side" aria-live="polite"></aside>
+</div>
+
+<script>
+const F = (sev, title, body) => ({sev, title, body}); // sev: warn | note | ok
+const N = {
+overview:{kind:"Overview", title:"How to read this", html:`
+ <p>Each row is one pipeline stage, from top to bottom. Stage 6 forks into <b style="color:var(--two)">2-way</b> and <b style="color:var(--three)">3-way</b>. Both tasks share the same features, model and LORO loop. They differ only in the empty-tile sampler and the decision rule.</p>
+ <p><b>Unit of analysis:</b> a "tile" is one <b>10 m AE pixel</b>, not a 100 m block. A res or nres tile is a pixel whose centre lies inside a labelled building. An empty tile is a non-building pixel.</p>
+ <p><b>US data (tile_balance):</b></p>
+ <table><tr><th>Metro</th><th>res = nres</th><th>2-way n</th><th>GHSL F1</th></tr>
+ <tr><td>Atlanta_SE</td><td>38,056</td><td>76,112</td><td>0.787</td></tr>
+ <tr><td>Boston_NE</td><td>46,317</td><td>92,634</td><td>0.710</td></tr>
+ <tr><td>Chicago_MW</td><td>46,167</td><td>92,334</td><td>0.775</td></tr>
+ <tr><td>Denver_W</td><td>83,616</td><td>167,232</td><td>0.907</td></tr>
+ <tr><td>Houston_S</td><td>57,380</td><td>114,760</td><td>0.793</td></tr>
+ <tr><td>LA_W</td><td>145,023</td><td>290,046</td><td>0.856</td></tr>
+ <tr><td>NYC_NE</td><td>54,046</td><td>108,092</td><td>0.786</td></tr>
+ <tr><td>Phoenix_SW</td><td>48,144</td><td>96,288</td><td>0.827</td></tr>
+ <tr><td>SF_W</td><td>33,061</td><td>66,122</td><td>0.808</td></tr>
+ <tr><td>Seattle_NW</td><td>25,439</td><td>50,878</td><td>0.794</td></tr>
+ <tr><th>Total</th><th>577,249</th><th>1,154,498</th><th>0.821 pooled</th></tr></table>
+ <p class="sub">In 3-way each metro also gets n_empty = n_res, for a total of 1,731,747. The GHSL numbers are 2-way. No clean-pipeline ViT LORO run is on disk yet, so the ViT column is pending.</p>
+ <p><b>Audit summary:</b> 5 issues to fix or decide (red) and 13 caveats to disclose (amber). The labels, balancing, fold isolation and normalisation all check out (green). Use the "Blocks with audit findings" button to see where they sit.</p>`},
+
+overture:{kind:"Data collection", title:"Overture building footprints", html:`
+ <ul><li>DuckDB reads Overture <code>theme=buildings</code> straight from S3, release <code>2026-10-21.0</code>.</li>
+ <li>Query: bbox of the metro + 0.003° margin. Keeps <code>id, class, subtype, wkt, centroid lon/lat</code>.</li>
+ <li><code>centroid_in_box</code> marks buildings whose centroid is inside the study box. Only these are labelled and tiled. Margin buildings still count toward cover shares.</li>
+ <li>Class mapping (<code>config.py</code>): house/apartments/residential… → <b>res</b>. School/retail/office/industrial/church… → <b>nres</b>. Garage/shed/roof/parking… → <b>ambiguous</b>. Anything else → <b>unknown</b>.</li></ul>
+ <div class="refs">src/ae_landuse/fetch/overture.py · config.py (BASE_RES_CLASSES, BASE_NRES_CLASSES, AMBIGUOUS_CLASSES)</div>`},
+
+ae:{kind:"Data collection", title:"AlphaEarth Foundations embeddings (2024)", html:`
+ <ul><li>AEF COG index → a north-up int8 GeoTIFF per metro, 64 bands, 10 m, in the metro's UTM zone (from the bbox centre).</li>
+ <li>Extent: the bbox + 300 m margin, snapped to the 10 m grid. nodata = −128.</li>
+ <li>Pixels are filled by nearest-sampling the source COGs at target pixel centres.</li>
+ <li>Dequantisation: <code>v = sign(q)·(q/127.5)²</code> → [−1, 1].</li>
+ <li>This raster defines the <b>master 10 m grid</b>. Every other source is mapped onto it.</li></ul>
+ <div class="refs">src/ae_landuse/fetch/alphaearth.py</div>`,
+ findings:[F("note","AE is 2024, S2 is 2018, Overture is 2026","Inputs from three different years. Buildings put up or torn down in between create label noise, and S2 and AE can disagree on new construction. Disclose this. A 2024 S2 composite would align better with AE.")]},
+
+s2:{kind:"Data collection", title:"Sentinel-2 L2A mosaic (2018)", html:`
+ <ul><li>Element84 STAC, collection <code>sentinel-2-l2a</code>, 2018-06-01 to 2018-09-30, cloud &lt; 20%.</li>
+ <li>Scenes are ranked by cloud% + nodata%. The best 2 per MGRS tile are kept, at least 12 scenes in total. Only COG assets are used.</li>
+ <li><code>rasterio.merge</code> takes the first valid pixel, best scene first. Output: 4-band uint16 BGRN at 10 m, nodata 0.</li>
+ <li>Scenes in a different CRS from the first scene are skipped.</li></ul>
+ <div class="refs">src/ae_landuse/fetch/sentinel2.py</div>`,
+ findings:[F("note","Mosaic CRS can differ from the AE CRS","The S2 mosaic takes the CRS of its best scene. The US tile path indexes S2 using AE UTM coordinates directly, which assumes the same CRS. That holds for the 10 US metros. The target-feature path reprojects (needed for Ahmedabad). Add an explicit CRS assert to TileS2Extractor.extract_region.")]},
+
+ghsl:{kind:"Data collection", title:"GHSL R2023A", html:`
+ <ul><li>GHS-BUILT-S E2018 (0–100 built %) and GHS-BUILT-S-NRES E2018 (non-residential flag), 10 m, Mollweide (ESRI:54009), stored as 1000 km tiles.</li>
+ <li>GHS-SMOD E2025 at 1 km. L1 tags: urban (30), semi-urban (21–23), rural (11–13).</li>
+ <li>Shares: <code>pr = BU/100 if not NRES else 0</code> and <code>pn = BU/100 if NRES else 0</code>.</li>
+ <li>Used only as the <b>baseline</b> and to stratify by SMOD. It is never a model input.</li></ul>
+ <div class="refs">src/ae_landuse/ghsl/pipeline.py (raw_to_soft, DualGHSLMosaic) · ghsl/smod.py</div>`},
+
+grid_fp:{kind:"Grid overlay", title:"Footprints rasterised onto the AE grid", html:`
+ <ul><li>Polygons are reprojected WGS84 → AE UTM, with area and compactness computed in metres.</li>
+ <li>Kept buildings are burned into an int32 <b>building-ID raster</b> on the AE grid with <code>rasterize(all_touched=False)</code>: a pixel belongs to a building if the pixel <i>centre</i> is inside it.</li>
+ <li>Candidate tiles = pixels with a building ID ≥ 0 <b>and</b> valid AE (band 1 ≠ nodata).</li>
+ <li>The tile centre is the pixel centre: <code>utm_x = c + (col+0.5)·10</code>, <code>utm_y = f − (row+0.5)·10</code>.</li></ul>
+ <div class="refs">src/ae_landuse/preprocessing/labels.py: LabelBuilder.build_region</div>`,
+ findings:[F("note","Very small buildings can yield zero tiles","With centre-point rasterisation, a building under ~100 m² that misses every pixel centre produces no tile. Small residential outbuildings are under-represented as a result. This is usually acceptable, but disclose it.")]},
+
+grid_s2:{kind:"Grid overlay", title:"Sentinel-2 onto the AE grid", html:`
+ <ul><li>Same UTM zone and the same 10 m pixel size. The S2 pixel is found as <code>floor((x − c)/10)</code> and <code>floor((f − y)/10)</code> at the tile centre.</li>
+ <li>The S2 and AE grids are not snapped to each other, so there can be a sub-pixel offset of up to 10 m. A 5×5 window feature softens this.</li></ul>
+ <div class="refs">src/ae_landuse/s2/tile.py: TileS2Extractor.extract_region</div>`},
+
+grid_ghsl:{kind:"Grid overlay", title:"GHSL onto the AE grid", html:`
+ <ul><li>Tile centres are transformed AE UTM → Mollweide (pyproj), then the BUILT-S and NRES pixels containing each point are read (<code>ds.sample</code>).</li>
+ <li>This is a <b>point sample</b> of a 10 m Mollweide pixel. There is no area weighting over the 10 m UTM cell.</li></ul>
+ <div class="refs">ghsl/pipeline.py: GHSLPipeline.evaluate_preprocessed / sample_frame</div>`,
+ findings:[F("note","GHSL is nearest-pixel, not area-weighted","The UTM and Mollweide 10 m grids are rotated and offset against each other. A point sample takes one Mollweide cell, which can sit up to about 7 m off the AE cell. Labels, by contrast, are exact polygon cover. This adds noise to GHSL that the ViT doesn't face, and may slightly understate GHSL. An area-weighted GHSL sample would be the stricter comparison.")]},
+
+labels:{kind:"Labels", title:"Soft shares and hard class per 10 m tile", html:`
+ <ul><li>Each tile becomes a 10×10 m box. <code>tr</code> = area(box ∩ ∪ res footprints)/100 m² and <code>tn</code> is the same for nres, via an STRtree plus an exact union. This uses <b>all</b> Overture polygons, margin ones included.</li>
+ <li><code>tc = empty</code> if tr+tn &lt; 0.15, else <code>res</code> if tr ≥ tn, else <code>nres</code>.</li>
+ <li><b>Scope filter:</b> drop tiles whose box overlaps any unknown or ambiguous footprint with positive area, and keep only tc ∈ {res, nres}.</li>
+ <li>Each row has <code>region, utm_x, utm_y, bidx, tr, tn, tc, bal</code>.</li></ul>
+ <div class="refs">labels.py: classify_share_3way, _union_share, _any_overlap</div>`,
+ findings:[F("ok","Exact polygon cover; no class leakage","The shares come from exact geometry and the unknown-class filter removes mixed cells. Labels are model-independent and deterministic.")]},
+
+balance:{kind:"Balancing", title:"tile_balance: per-city 1:1", html:`
+ <ul><li><code>TileBalanceSampler.select_buildings</code> keeps every labelled building, with no area pre-balancing.</li>
+ <li>The <code>bal</code> flag samples n = min(#res, #nres) tiles of each class at random, without replacement, using <code>default_rng(42)</code>, independently per metro.</li>
+ <li>Only <code>bal == True</code> rows are written to the checkpoint and used downstream.</li>
+ <li>Alternatives in the code: <code>area_balance</code> (1:1 building area, then tiles) and <code>country_tile_balance</code> (1:1 pooled over all metros).</li></ul>
+ <div class="refs">preprocessing/sampler.py</div>`,
+ findings:[F("ok","Every metro is exactly 50/50","Checked on the checkpoints: res = nres in all 10 metros. The pooled US set is 577,249 per class."),
+           F("note","Balanced eval ≠ natural prevalence","Because the held-out metro is also balanced, LORO F1 measures performance at 50% prevalence. Real cities skew toward residential, so deployed precision for nres will be lower.")]},
+
+f_ae:{kind:"Features", title:"Centre AE embedding (64)", html:`<ul><li><code>A00…A63</code> = the dequantised AE vector at the tile pixel.</li><li>It goes into the fusion head as <code>ae_mean</code>, z-scored using the training folds only.</li></ul><div class="refs">preprocessing/pipeline.py: run_region</div>`},
+
+f_patch:{kind:"Features", title:"AE patch 16×16 × (64 + mask)", html:`
+ <ul><li>Not stored in the parquet. The int8 AE rasters live on the GPU (padded 8 px with −128), and a 16×16 window, offsets −7…+8 around the tile pixel (160 m), is gathered for each batch.</li>
+ <li>Channel 65 is the mask: all ones at tile level. At footprint level it is 1 only on the tile's own building pixels.</li>
+ <li>Padding pixels dequantise to about −1.0 rather than being masked, which only matters at the raster edge.</li></ul>
+ <div class="refs">training/dataset.py: RasterPatchCache</div>`},
+
+f_rings:{kind:"Features", title:"AE ring context (384)", html:`
+ <ul><li>For each of the 64 bands: mean and std over annuli (0–50], (50–100], (100–200] m around the tile, giving 64×2×3 = 384 features.</li>
+ <li>Computed from per-row prefix sums of the int8 raster (exactly equal to the FFT version, with zero padding outside the image), divided by the number of in-image kernel cells.</li></ul>
+ <div class="refs">preprocessing/rings.py</div>`,
+ findings:[F("note","Ring counts include nodata cells near the edge","The count is a convolution of a ones image, so cells that are AE nodata (−128 → about −1.0) are averaged in as values. The 300 m raster margin keeps most tiles clear of this.")]},
+
+f_s2:{kind:"Features", title:"S2 tile features (10)", html:`
+ <ul><li><b>Centre pixel:</b> blue, green, red, nir, brightness, blue dominance, NDVI.</li>
+ <li><b>5×5 window (±20 m):</b> mean brightness, NDVI, and luminance std (<code>w_contrast_small</code>). Needs at least 4 valid pixels, otherwise NaN.</li>
+ <li>NaN → 0 before z-scoring in the trainer.</li>
+ <li>Side vector = 10 S2 + 384 rings = <b>394</b>.</li></ul>
+ <div class="refs">s2/tile.py · config.S2_TILE_COLS</div>`,
+ findings:[F("note","NaN → 0 is applied before z-scoring","nan_to_num runs on raw values, so a missing S2 value becomes raw 0 (black) and then a large negative z-score, rather than the mean. It is rare (cloud gaps), but imputing the training mean, or adding a missing flag, would be cleaner.")]},
+
+two_data:{kind:"2-way path", title:"2-way dataset", html:`
+ <ul><li>Filter: <code>bal == True</code> and <code>tc ∈ {res, nres}</code>.</li>
+ <li>1,154,498 tiles over 10 metros, exactly 1:1 within each metro.</li>
+ <li>Targets: the soft shares (tr, tn). Class: tc.</li></ul>`},
+
+three_empty:{kind:"3-way path", title:"Empty tile sampler", html:`
+ <ul><li>Candidates: every valid AE pixel whose centre lies in the WGS84 bbox (from <code>US_REGIONS</code>), excluding pixels already used as res/nres tiles.</li>
+ <li>Random order (seed 42 + region index). A pixel is accepted if tr+tn &lt; 0.15 <b>and</b> it has no unknown-class overlap. Sampling stops at n_empty = n_res.</li>
+ <li>Empty tiles get <code>bidx = −1</code>, <code>tc = empty</code>, <code>bal = True</code>. They carry their small tr/tn as soft targets.</li></ul>
+ <div class="refs">preprocessing/empty_sampler.py</div>`,
+ findings:[F("warn","3-way empty sampling is US-only and uses a different footprint than res/nres","Empties are drawn strictly inside the WGS84 bbox from US_REGIONS. Res/nres tiles come from buildings with an in-box centroid, so they can spill into the 300 m margin. Two consequences: (1) 3-way preprocessing crashes for any non-US region, because US_REGIONS[region] raises a KeyError. (2) The spatial distributions of the classes differ slightly at the box edge. Fix: pass the region bbox from boxes.json, or use the AE raster extent minus the margin."),
+           F("note","Empty is 'easy' by construction","Most empties are roads, vegetation and water far from buildings. They are not hard negatives such as yards right beside houses. The 3-way empty recall will therefore look high. Consider stratifying empties by distance to the nearest building.")]},
+
+three_data:{kind:"3-way path", title:"3-way dataset", html:`<ul><li>res : nres : empty = 1 : 1 : 1 per metro, 1,731,747 tiles in total.</li><li>Footprint level is disallowed for 3-way (config check), because empties have no building mask and the mask would leak the class.</li></ul><div class="refs">config.PipelineConfig.__post_init__</div>`},
+
+model:{kind:"Model", title:"FootprintViTFusion", html:`
+ <ul><li><b>Patch branch:</b> Conv2d(65→128, k=4, s=4) → 16 tokens + CLS + learned positional embedding → 4 pre-norm Transformer layers (4 heads, FFN 512, GELU, dropout 0.1) → LayerNorm(CLS).</li>
+ <li>Patches whose mask is entirely 0 are key-padding-masked. This only happens at footprint level.</li>
+ <li><b>Fusion head:</b> concat[CLS 128, centre AE 64, side 394] = 586 → Linear 256 → GELU → Dropout → Linear 2.</li>
+ <li>Output: 2 unconstrained regressions (p̂_res, p̂_nres), with no sigmoid. Both tasks use the same 2-output head.</li></ul>
+ <div class="refs">training/model.py · config.TrainConfig</div>`,
+ findings:[F("note","Outputs are unbounded","There is no sigmoid or softmax, so predictions can fall outside [0, 1] or sum past 1. The LORO trainer clips to [0, 1] before scoring. A bounded head, such as a sigmoid with sum ≤ 1, could help MAE.")]},
+
+train_two:{kind:"2-way training", title:"2-way objective and decision rule", html:`<ul><li>Loss: MSE on [tr, tn].</li><li>Prediction: res if p̂_res ≥ p̂_nres (δ = 0). The target-transfer code supports a val-tuned offset δ, but LORO doesn't use one.</li></ul>`},
+train_three:{kind:"3-way training", title:"3-way objective and decision rule", html:`<ul><li>The same MSE on [tr, tn]. Empties have targets near (0, 0). There is no third output.</li><li>Prediction: empty if p̂_res + p̂_nres &lt; 0.15, else the larger of the two. The threshold matches the label definition.</li></ul>`,
+ findings:[F("note","Empty is implicit (a threshold on the shares)","The model never sees 'empty' as a class. The 0.15 threshold is fixed, not tuned. Report 3-way empty recall and precision alongside the soft-share MAE.")]},
+
+train_loop:{kind:"Training", title:"LORO training loop (ViTTrainer)", html:`
+ <ul><li>All folds share one feature table loaded from the preprocessing checkpoints. The 10 folds are sharded round-robin across GPUs, one process per GPU.</li>
+ <li>Per fold: z-score stats for centre AE and side features come from the <b>9 training metros only</b> (no leakage from the held-out metro).</li>
+ <li>AdamW (lr 3e-4, wd 1e-4), batch 256, <b>3 fixed epochs</b>, seed 42. No scheduler, no AMP.</li>
+ <li>Each epoch writes <code>last.pt</code> and <code>history.json</code>, so a fold resumes mid-way. A <code>DONE</code> file per fold allows reruns to skip finished folds.</li></ul>
+ <div class="refs">training/trainer.py · cli.py (train)</div>`,
+ findings:[F("warn","best.pt is selected on training MSE, and the held-out predictions use the last epoch","Each fold saves best.pt for the lowest train MSE, but predicts the held-out metro with the final-epoch weights. Neither involves validation. It isn't leakage, but best.pt is misleading. Either drop it or use an in-source validation metro for early stopping, as train-full does."),
+           F("warn","No gradient clipping in LORO, while train-full clips at 1.0","The two training paths differ. LORO numbers and target-transfer numbers aren't produced by an identical recipe. Add clip_grad_norm_(1.0) to ViTTrainer, or factor out one shared train step."),
+           F("warn","Batch size and epochs aren't recorded in a resume signature","Mid-fold resume only checks side_dim and level. Relaunching with a different --epochs or --batch-size into the same run dir silently continues the old run. full_train has a signature check; port it."),
+           F("ok","Fold isolation verified","The held-out metro is excluded from training rows and from normalisation stats. Rings are computed per metro raster, so there is no cross-metro context.")]},
+
+loro:{kind:"Evaluation", title:"LORO: leave one region out (USA, 10 folds)", html:`
+ <ul><li>For each fold: train on 9 metros, predict every balanced tile of the held-out metro.</li>
+ <li>Predictions are clipped to [0, 1], classed by the task rule, and written to <code>folds/NN_region/preds.parquet</code> with <code>metrics.json</code>.</li>
+ <li><code>aggregate()</code> concatenates the 10 out-of-fold sets into <code>oof_preds.parquet</code>, scores each metro and the pooled set, writes <code>per_city.csv</code>, and marks DONE.</li>
+ <li>This answers: <i>how well does the model transfer to an unseen US metro?</i> No tiles of the test metro are seen during training.</li>
+ <li>LOCO (leave one country out) is the target-transfer protocol and is not covered here.</li></ul>`,
+ findings:[F("warn","No clean-pipeline ViT LORO results exist yet","outputs/clean_pipeline has no vit_tile_2way or vit_tile_3way run, so per-metro US ViT numbers are missing. Launch: ae-landuse train --level tile --task 2way --preprocess-dir &lt;tile_2way prep&gt; (then 3way). Expect about 1 h on 8 GPUs."),
+           F("note","Pooled metrics are dominated by large metros","LA_W is 25% of all tiles and Seattle 4%. Report the mean over metros (macro across folds) as well as the pooled number.")]},
+
+metrics:{kind:"Evaluation", title:"Metrics (co-headline: soft MAE and macro F1)", html:`
+ <ul><li><b>soft MAE</b> = ½(mean|tr − p̂_res| + mean|tn − p̂_nres|), with predictions clipped to [0, 1]. Lower is better.</li>
+ <li><b>macro F1</b> over {res, nres} (2-way) or {res, nres, empty} (3-way). Higher is better.</li>
+ <li>Secondary: accuracy and per-class recall, by metro and pooled. The target-transfer code adds a breakdown by GHSL SMOD L1.</li></ul>
+ <div class="refs">training/metrics.py: Evaluator · eval/scoring.py</div>`,
+ findings:[F("note","Clipping is consistent but implicit","The ViTTrainer clips predictions before scoring, while Evaluator(clip=False) is the default. GHSL shares are in [0, 1] anyway. Pass clip=True explicitly so the rule lives in one place.")]},
+
+ghsl_base:{kind:"Evaluation", title:"GHSL baseline on the same tiles", html:`
+ <ul><li><code>ae-landuse ghsl --task 2way|3way --preprocess-dir …</code> samples GHSL at the same balanced tiles and scores them with the same Evaluator.</li>
+ <li>2-way US (clean, outputs/clean_pipeline/ghsl_2way/20261203_004233): pooled F1 <b>0.821</b>, MAE <b>0.216</b>. Best metro Denver (F1 0.907), worst Boston (0.710).</li>
+ <li>3-way: empty if pr+pn &lt; 0.15, the same rule as the ViT.</li>
+ <li>GHSL needs no training, so the LORO folds don't matter for it. Its per-metro numbers can be compared directly with the ViT's out-of-fold numbers.</li></ul>`,
+ findings:[F("note","GHSL coverage drops are silent in the LORO board","evaluate_preprocessed keeps only tiles with valid GHSL, so its n can be smaller than the ViT's n. Report coverage, or score the intersection, as the target-transfer path does with sample_frame.")]}
+};
+
+const side = document.getElementById('side');
+function render(id){
+  const n = N[id] || N.overview;
+  let h = `<div class="kind">${n.kind}</div><h2>${n.title}</h2>${n.html}`;
+  if (n.findings && n.findings.length){
+    h += `<h3 style="margin:12px 0 4px;font-size:14px">Audit findings</h3>`;
+    for (const f of n.findings) h += `<div class="finding ${f.sev==='warn'?'':f.sev}"><b>${f.sev==='warn'?'Issue':f.sev==='ok'?'Verified':'Caveat'}: ${f.title}</b>${f.body}</div>`;
+  }
+  side.innerHTML = h;
+  document.querySelectorAll('.blk').forEach(b=>b.classList.toggle('sel', b.dataset.id===id));
+}
+// badges
+document.querySelectorAll('.blk').forEach(b=>{
+  const n = N[b.dataset.id]; if(!n||!n.findings) return;
+  const w = n.findings.filter(f=>f.sev==='warn').length, c = n.findings.filter(f=>f.sev==='note').length;
+  if (w) b.querySelector('h3').insertAdjacentHTML('afterbegin',`<span class="badge" title="issues">${w}</span>`);
+  if (c) b.querySelector('h3').insertAdjacentHTML('afterbegin',`<span class="badge note" title="caveats">${c}</span>`);
+  b.tabIndex = 0;
+  b.addEventListener('click',()=>render(b.dataset.id));
+  b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();render(b.dataset.id);}});
+});
+document.querySelectorAll('.blk:not([data-id])').forEach(()=>{});
+document.querySelectorAll('.toolbar button').forEach(btn=>btn.addEventListener('click',()=>{
+  document.querySelectorAll('.toolbar button').forEach(x=>x.classList.toggle('on',x===btn));
+  const p = btn.dataset.path;
+  document.querySelectorAll('.blk').forEach(b=>{
+    let dim=false;
+    if (p==='two') dim = b.dataset.path==='three';
+    if (p==='three') dim = b.dataset.path==='two';
+    if (p==='audit') { const n=N[b.dataset.id]; dim = !(n&&n.findings&&n.findings.some(f=>f.sev!=='ok')); }
+    b.classList.toggle('dim',dim);
+  });
+}));
+render('overview');
+</script>
+</body>

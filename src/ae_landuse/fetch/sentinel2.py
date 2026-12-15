@@ -52,14 +52,17 @@ class Sentinel2Fetcher(BaseFetcher):
             "collections": ["sentinel-2-l2a"],
             "bbox": bbox,
             "datetime": self.datetime_range,
-            "limit": 50,
+            "limit": 200,
             "query": {"eo:cloud_cover": {"lt": self.max_cloud_pct}},
             "sortby": [{"field": "properties.eo:cloud_cover", "direction": "asc"}],
         }
         resp = requests.post(self.stac_url, json=body, timeout=120)
         resp.raise_for_status()
-        picked: list[dict[str, Any]] = []
-        seen_tiles: set[str] = set()
+        # Rank by cloud% + nodata%: 0%-cloud scenes are often orbit-edge slivers that are mostly
+        # nodata, which left whole MGRS tiles empty (Jaipur came out 80% blank). Keep the best
+        # `per_tile` scenes per MGRS tile so the runner-up fills any edge gaps in the merge.
+        per_tile = 2
+        by_tile: dict[str, list[dict[str, Any]]] = {}
         for feat in resp.json().get("features", []):
             props = feat.get("properties", {})
             assets = feat.get("assets", {})
@@ -71,14 +74,21 @@ class Sentinel2Fetcher(BaseFetcher):
             }
             if not all(hrefs.values()):
                 continue
-            mgrs = str(props.get("grid:code") or props.get("mgrs:utm_zone"))
-            if mgrs in seen_tiles and len(picked) >= 3:
+            # Skip scenes exposing only requester-pays JPEG2000 bands; anonymous reads need COGs.
+            if not all(str(h).lower().endswith((".tif", ".tiff")) for h in hrefs.values()):
                 continue
-            seen_tiles.add(mgrs)
-            picked.append({"id": feat["id"], "cloud": props.get("eo:cloud_cover"), "hrefs": hrefs})
-            if len(picked) >= self.max_scenes:
-                break
-        return picked
+            mgrs = str(props.get("grid:code") or props.get("mgrs:utm_zone"))
+            cloud = float(props.get("eo:cloud_cover") or 0.0)
+            nodata = float(props.get("s2:nodata_pixel_percentage") or 0.0)
+            by_tile.setdefault(mgrs, []).append(
+                {"id": feat["id"], "cloud": cloud, "nodata": nodata, "score": cloud + nodata, "hrefs": hrefs}
+            )
+        picked: list[dict[str, Any]] = []
+        for scenes in by_tile.values():
+            picked.extend(sorted(scenes, key=lambda s: s["score"])[:per_tile])
+        # Best scenes first: rasterio.merge keeps the first valid pixel, later scenes only fill gaps.
+        picked.sort(key=lambda s: s["score"])
+        return picked[: max(self.max_scenes, per_tile * len(by_tile))]
 
     @staticmethod
     def _href(assets: dict[str, Any], keys: tuple[str, ...]) -> str | None:

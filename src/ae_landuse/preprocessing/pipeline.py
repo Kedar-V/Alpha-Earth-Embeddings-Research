@@ -51,6 +51,12 @@ class PreprocessingPipeline:
             },
         )
         self.ckpt_dir = self.ctx.run_dir / "checkpoints"
+        from ae_landuse.embeddings import DEFAULT_EMBEDDING, check_same, marker_embedding, write_marker
+
+        if self.ckpt_dir.exists() and any(self.ckpt_dir.glob("*.parquet")):  # resuming: same embedding only
+            check_same(f"preprocessing run {self.ctx.run_dir}", marker_embedding(self.ctx.run_dir), self.paths.embedding)
+        elif self.paths.embedding != DEFAULT_EMBEDDING:
+            write_marker(self.ctx.run_dir, self.paths.embedding)
         self.ckpt_dir.mkdir(parents=True, exist_ok=True)
 
     def region_checkpoint(self, region: str) -> Path:
@@ -112,12 +118,14 @@ class PreprocessingPipeline:
 
         cols = ((tiles["utm_x"].to_numpy() - transform.c) // 10).astype(int)
         rows = ((transform.f - tiles["utm_y"].to_numpy()) // 10).astype(int)
-        ae_float = dequantize_aef(raw)
-        ae_df = pd.DataFrame(ae_float[:, rows, cols].T.astype(np.float32), columns=list(AE_BANDS))
+        # Dequantize only the sampled pixels; the full float cube (~9 GB + temporaries for a
+        # 60x60 km city) was the dominant per-worker memory cost.
+        ae_df = pd.DataFrame(dequantize_aef(raw[:, rows, cols]).T.astype(np.float32), columns=list(AE_BANDS))
 
         parts = [tiles.reset_index(drop=True), ae_df]
         if self.ring_extractor is not None:
-            parts.append(self.ring_extractor.extract(ae_float, rows=rows, cols=cols))
+            parts.append(self.ring_extractor.extract_from_raw(raw, rows=rows, cols=cols))
+        del raw
         s2_df = self.s2_extractor.extract_region(
             region=region,
             tiles=tiles,

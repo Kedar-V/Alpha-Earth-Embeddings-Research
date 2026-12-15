@@ -28,7 +28,11 @@ def dequantize_aef(values: np.ndarray) -> np.ndarray:
 
 
 def gs_to_https(uri: str) -> str:
-    return uri.replace("gs://", "https://storage.googleapis.com/", 1) if uri.startswith("gs://") else uri
+    if uri.startswith("gs://"):
+        return uri.replace("gs://", "https://storage.googleapis.com/", 1)
+    if uri.startswith("s3://us-west-2.opendata.source.coop/"):
+        return uri.replace("s3://us-west-2.opendata.source.coop/", "https://data.source.coop/", 1)
+    return uri
 
 
 def utm_crs_for_bbox(bbox: tuple[float, float, float, float]) -> str:
