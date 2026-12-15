@@ -15,7 +15,6 @@ Soft MAE is the error of the predicted residential and non-residential fractions
 ## Setup
 
 We split the 37 cities into 10 folds by city, trained a new model for each fold on the other cities, and scored the held-out cities (3.41 million test tiles).
-
 | Fold | Held-out cities | Held-out tiles |
 | --- | --- | --- |
 | 1 | San Francisco, Lucknow, Cape Town | 435,842 |
@@ -41,7 +40,6 @@ We split the 37 cities into 10 folds by city, trained a new model for each fold 
 ## Joint model vs fine-tuned models
 
 The joint model lowers soft MAE by 0.013 in India and 0.012 in Africa, and is within 0.001 of the US-only model in the US.
-
 | Region | Test tiles | Joint model | Comparison model | Zero-shot from US | GHSL |
 | --- | --- | --- | --- | --- | --- |
 | India | 1,190,721 | **0.167 / 0.837** | 0.179 / 0.814 (fine-tuned) | 0.221 / 0.789 | 0.254 / 0.613 |
@@ -54,11 +52,9 @@ Cells show soft MAE / macro F1, and bold marks the better model.
 ![Per-city change in soft MAE and macro F1, joint model vs comparison model](figures/city_gains.png)
 
 *Held-out test tiles, 37 cities, one model per fold.*
-
 The joint model has lower soft MAE in 25 of 27 Indian and African cities, by up to 0.133 in Aswan, while the US cities split 5 and 5.
 
 ### By settlement type
-
 The gain over GHSL is largest in rural tiles, where GHSL macro F1 is only 0.506.
 
 | Settlement type | Test tiles | Joint model | GHSL |
@@ -78,11 +74,9 @@ GHSL accuracy depends on city wealth, but joint model accuracy does not.
 ![Macro F1 against city GDP per capita, joint model and GHSL](figures/f1_vs_gdp.png)
 
 *Held-out test tiles, 37 cities. GDP per capita from Kummu et al. (2025).*
-
 The fitted lines are farthest apart in the poorest cities and closest in the richest cities.
 
 Spearman ρ (p) between the indicator value and the accuracy of each city:
-
 | Indicator (cities) | Joint soft MAE | Joint macro F1 | GHSL soft MAE | GHSL macro F1 |
 | --- | --- | --- | --- | --- |
 | GDP per capita (37) | 0.04 (p = 0.83) | 0.25 (p = 0.14) | −0.07 (p = 0.69) | **0.60 (p = 0.0001)** |
@@ -92,7 +86,6 @@ Spearman ρ (p) between the indicator value and the accuracy of each city:
 Outside the US, GHSL finds only 6–55% of non-residential tiles, against 47–98% for the joint model.
 
 In global fifths of tiles, GHSL macro F1 reaches 0.80 only in the richest fifth, and the richest GDP fifth is almost all US tiles.
-
 | Fifth | GDP per capita (2022 $) | Joint | GHSL | HDI | Joint | GHSL |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | 1,500–11,492 | 0.159 / 0.825 | 0.233 / 0.655 | 0.497–0.667 | 0.150 / 0.837 | 0.221 / 0.685 |
@@ -109,9 +102,8 @@ Cells show soft MAE / macro F1, and the Delhi HDI value of 1.0 is possibly a dat
 
 *Held-out test tiles in 27 Indian and African cities. Wealth fifths computed within each country from Meta's Relative Wealth Index.*
 
-The joint model is better than GHSL in 28 of 30 combinations of country and fifth, and both exceptions are in Accra.
-
-Inside countries, joint model macro F1 falls from 0.867 in the poorest fifth to 0.812 in the richest, and we did not test the cause.
+- The joint model is better than GHSL in 28 of 30 combinations of country and fifth, and both exceptions are in Accra.
+- Inside countries, joint model macro F1 falls from 0.867 in the poorest fifth to 0.812 in the richest, and we did not test the cause.
 
 ### Within the US: household income
 
@@ -123,8 +115,6 @@ Inside the US, the joint model is less accurate in the richest fifths, but most 
 
 *Held-out test tiles in the 10 US cities. Median household income from the US Census American Community Survey, 2014–2018.*
 
-With US-wide fifths, joint model macro F1 falls from 0.885–0.895 in the three poorest fifths to 0.832–0.844 in the two richest.
-
-New York, San Francisco and Boston make up 43% of the richest fifth, and richer cities have lower joint model macro F1 (ρ = −0.88).
-
-With fifths inside each city, joint model macro F1 stays between 0.856 and 0.882, with no clear trend.
+- With US-wide fifths, joint model macro F1 falls from 0.885–0.895 in the three poorest fifths to 0.832–0.844 in the two richest.
+- New York, San Francisco and Boston make up 43% of the richest fifth, and richer cities have lower joint model macro F1 (ρ = −0.88).
+- With fifths inside each city, joint model macro F1 stays between 0.856 and 0.882, with no clear trend.
