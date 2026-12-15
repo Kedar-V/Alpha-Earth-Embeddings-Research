@@ -1,7 +1,5 @@
 # Joint training across the US, India and Africa: results and economic indicators
 
-The charts are interactive and appear only in the [live doc](https://claude.ai/artifact/XkePb9cpU4p9Jy2uavH1Y4). Here each chart is shown by its title.
-
 ## Summary
 
 A joint model trained on 37 cities is better than the fine-tuned models in India and Africa and equal to the US-only model in the US.
@@ -53,7 +51,9 @@ The joint model lowers soft MAE by 0.013 in India and 0.012 in Africa, and is wi
 
 Cells show soft MAE / macro F1, and bold marks the better model.
 
-*Chart: Joint training lowers error in most held-out cities (held-out test tiles, 37 cities, one model per fold)*
+![Per-city change in soft MAE and macro F1, joint model vs comparison model](figures/city_gains.png)
+
+*Held-out test tiles, 37 cities, one model per fold.*
 
 The joint model has lower soft MAE in 25 of 27 Indian and African cities, by up to 0.133 in Aswan, while the US cities split 5 and 5.
 
@@ -75,7 +75,9 @@ GHSL accuracy depends on city wealth, but joint model accuracy does not.
 
 ### Across cities: GDP per capita and HDI
 
-*Chart: GHSL accuracy increases with city wealth, but joint model accuracy does not (held-out test tiles, 37 cities; GDP per capita from Kummu et al. 2025)*
+![Macro F1 against city GDP per capita, joint model and GHSL](figures/f1_vs_gdp.png)
+
+*Held-out test tiles, 37 cities. GDP per capita from Kummu et al. (2025).*
 
 The fitted lines are farthest apart in the poorest cities and closest in the richest cities.
 
@@ -103,7 +105,9 @@ Cells show soft MAE / macro F1, and the Delhi HDI value of 1.0 is possibly a dat
 
 ### Within countries: Relative Wealth Index
 
-*Chart: Within countries, the joint model does slightly worse in richer neighborhoods (held-out test tiles in 27 Indian and African cities; wealth fifths computed within each country from Meta's Relative Wealth Index)*
+![Macro F1 by Relative Wealth Index fifth in six countries](figures/rwi_fifths.png)
+
+*Held-out test tiles in 27 Indian and African cities. Wealth fifths computed within each country from Meta's Relative Wealth Index.*
 
 The joint model is better than GHSL in 28 of 30 combinations of country and fifth, and both exceptions are in Accra.
 
@@ -115,7 +119,9 @@ Inside the US, the joint model is less accurate in the richest fifths, but most 
 
 **Data:** median household income of the census tract that contains each tile (US Census ACS, 2014–2018), with 98.7% of US tiles matched.
 
-*Chart: US-wide, joint model F1 falls in the richest fifths. Inside each city, it changes little (held-out test tiles in the 10 US cities; median household income from the US Census American Community Survey, 2014–2018)*
+![Macro F1 by household income fifth, US-wide, within cities and per city](figures/us_income_fifths.png)
+
+*Held-out test tiles in the 10 US cities. Median household income from the US Census American Community Survey, 2014–2018.*
 
 With US-wide fifths, joint model macro F1 falls from 0.885–0.895 in the three poorest fifths to 0.832–0.844 in the two richest.
 
