@@ -1,12 +1,12 @@
 # Joint training across the US, India and Africa: results and economic indicators
 
-![Headline results](figures/headline.png)
+![Headline results](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/headline.png)
 
 Soft MAE is the error of the predicted residential and non-residential fractions per tile (lower is better). Macro F1 scores the majority class (higher is better).
 
 ## Setup
 
-![The 10 folds](figures/folds.png)
+![The 10 folds](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/folds.png)
 
 The model is a vision transformer on OlmoEarth embeddings, Sentinel-2 imagery and surrounding-ring context, trained with L1 loss.
 
@@ -32,7 +32,7 @@ Comparison models, scored on the same test tiles: the fine-tuned model is a US m
 
 ## Joint model vs fine-tuned models
 
-![Results by region](figures/region_results.png)
+![Results by region](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/region_results.png)
 
 The joint model lowers soft MAE by 0.013 in India and 0.011 in Africa, and is 0.001 higher than the US-only model in the US.
 
@@ -50,13 +50,13 @@ Cells show soft MAE / macro F1. Bold marks the better model.
 
 </details>
 
-![Per-city change in soft MAE and macro F1, joint model vs comparison model](figures/city_gains.png)
+![Per-city change in soft MAE and macro F1, joint model vs comparison model](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/city_gains.png)
 
 The joint model has lower soft MAE in 25 of 27 Indian and African cities, by up to 0.133 in Aswan, while the US cities split 5 and 5.
 
 ### By settlement type
 
-![Joint model vs GHSL by settlement type](figures/settlement.png)
+![Joint model vs GHSL by settlement type](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/settlement.png)
 
 In rural tiles, GHSL macro F1 is only 0.506, against 0.829 for the joint model.
 
@@ -79,11 +79,11 @@ Data: GDP per capita 2022 (Kummu et al. 2025) and HDI 2015 (Kummu et al. 2018) a
 
 ### Across cities: GDP per capita and HDI
 
-![Macro F1 against city GDP per capita, joint model and GHSL](figures/f1_vs_gdp.png)
+![Macro F1 against city GDP per capita, joint model and GHSL](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/f1_vs_gdp.png)
 
 The fitted lines are farthest apart in the poorest cities and closest in the richest cities.
 
-![Spearman correlation between city wealth and accuracy](figures/spearman.png)
+![Spearman correlation between city wealth and accuracy](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/spearman.png)
 
 Only GHSL macro F1 correlates with GDP per capita and HDI, and no correlation with the joint model is significant.
 
@@ -100,11 +100,11 @@ Cells show Spearman ρ (p). Bold marks p < 0.05.
 
 </details>
 
-![Non-residential recall per city](figures/nres_recall.png)
+![Non-residential recall per city](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/nres_recall.png)
 
 GHSL's dependence on wealth comes from non-residential tiles, which it finds far less often outside the US.
 
-![Macro F1 by global wealth fifth](figures/global_fifths.png)
+![Macro F1 by global wealth fifth](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/global_fifths.png)
 
 The richest GDP fifth is almost all US tiles. Most Delhi tiles have an HDI value of 1.0, which is possibly a data error.
 
@@ -125,17 +125,31 @@ Cells show soft MAE / macro F1.
 
 ### Within countries: Relative Wealth Index
 
-![Macro F1 by Relative Wealth Index fifth in six countries](figures/rwi_fifths.png)
+![Macro F1 by Relative Wealth Index fifth in six countries](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/rwi_fifths.png)
 
 - The joint model is better than GHSL in 28 of 30 combinations of country and fifth, and both exceptions are in Accra.
 - Inside countries, joint model macro F1 falls from 0.867 in the poorest fifth to 0.812 in the richest, and we did not test the cause.
 
 ### Within the US: household income
 
-![Macro F1 by household income fifth, US-wide, within cities and per city](figures/us_income_fifths.png)
+![Macro F1 by household income fifth, US-wide, within cities and per city](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/us_income_fifths.png)
 
 Data: median household income of the census tract that contains each tile (US Census ACS, 2014–2018), with 98.7% of US tiles matched.
 
 - With US-wide fifths, joint model macro F1 falls from 0.885–0.895 in the three poorest fifths to 0.832–0.844 in the two richest.
 - New York, San Francisco and Boston make up 43% of the richest fifth, and richer cities have lower joint model macro F1 (ρ = −0.88).
 - With fifths inside each city, joint model macro F1 stays between 0.856 and 0.882, with no clear trend.
+
+## Economic stratified sampling
+
+![Share of training draws per GDP band, natural and stratified](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/strat_sampling.png)
+
+We retrained the joint model on the same folds, drawing poorer tiles more often: the under-$5k band rises from 2.8% to 7.3% of training draws.
+
+![Change in macro F1 and soft MAE by GDP band, city wealth fifth and US income fifth](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/strat_bands.png)
+
+Overall accuracy does not change (macro F1 0.853 in both runs), and only the under-$5k band moves by more than 0.01.
+
+![Per-city change in macro F1 and soft MAE with stratified sampling](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/strat_cities.png)
+
+A few African cities gain the most (Aswan, Abuja, Accra), while Luxor and Chicago lose the most.

@@ -5,6 +5,8 @@ Inputs (override with env vars):
   JOINT   joint k-fold root (report/by_region.csv, report/econ/*)
   FT_IND, FT_AFR   fine-tune LORO dirs (report/test_by_region.csv, same test tiles as the joint model)
   US_LORO          US-only source LORO dir (report/test_by_region.csv)
+  STRAT            joint k-fold root trained with economic stratified sampling (same folds as JOINT)
+  STRATA           per-tile GDP band / within-city RWI fifth table used for the sampling
 """
 from __future__ import annotations
 
@@ -25,6 +27,8 @@ from scipy.stats import spearmanr
 JOINT = Path(os.environ.get("JOINT", "/scratch/kv133/ae_landuse/outputs/joint_kfold10_olmo_l1_20261214_102031"))
 FT_IND = Path(os.environ.get("FT_IND", "/scratch/kv133/ae_landuse/outputs/l1_rerun_20261207_231243/ft_olmo_tile_IND"))
 FT_AFR = Path(os.environ.get("FT_AFR", "/scratch/kv133/ae_landuse/outputs/l1_rerun_20261207_231243/ft_olmo_tile_AFRICA"))
+STRAT = Path(os.environ.get("STRAT", "/scratch/kv133/ae_landuse/outputs/joint_kfold10_olmo_l1_econstrata_t05_20261217_235810"))
+STRATA = Path(os.environ.get("STRATA", "/scratch/kv133/ae_landuse/pipeline_data/strata/joint_econ_v1/strata.parquet"))
 US_LORO = Path(os.environ.get("US_LORO", "/data/users/kv133/Alpha-Earth-Embeddings-Research/outputs/"
                                          "clean_pipeline_olmoearth/source_loro/usa_polyfree_l1_olmo_20261203_140611"))
 
@@ -535,24 +539,188 @@ def fig_global_fifths(out: Path) -> None:
     fig.savefig(out, dpi=200)
     plt.close(fig)
 
+# ---------------------------------------------------------------- economic stratified sampling vs the joint model
+BAND_LABELS = ["< $5k", "$5–10k", "$10–15k", "$15–20k", "$20–40k", "$40–80k", "$80k+"]
+
+
+def fig_strat_sampling(out: Path) -> None:
+    """Training-draw share per GDP band, natural vs stratified, averaged over the 10 folds (from the training logs)."""
+    import re
+    nat, smp = [], []
+    for f in sorted(STRAT.glob("fold_*/job_train.log")):
+        line = [x for x in open(f) if "GDP band % natural->sampled" in x][-1]
+        seg = line.split("GDP band % natural->sampled", 1)[1].split(";", 1)[0]
+        pairs = re.findall(r"([\d.]+)->([\d.]+)", seg)
+        assert len(pairs) == 7, seg
+        nat.append([float(a) for a, _ in pairs])
+        smp.append([float(b) for _, b in pairs])
+    assert len(nat) == 10
+    nat, smp = np.mean(nat, 0), np.mean(smp, 0)
+    fig = plt.figure(figsize=(9, 4.2))
+    used = head_in(fig, "Stratified sampling draws poorer tiles more often",
+                   ["Share of training draws per GDP per capita band, mean of the 10 folds. Bands of $20k and above "
+                    "keep their natural share."])
+    legend_lines(fig, 1 - (used + 0.12) / 4.2, [("Natural share", GREY), ("Stratified share", BLUE)], kind="dot")
+    ax = fig.add_axes([0.08, 0.12, 0.9, 1 - (used + 0.5) / 4.2 - 0.12])
+    x = np.arange(7)
+    ax.bar(x - 0.2, nat, width=0.38, color=GREY, lw=0)
+    ax.bar(x + 0.2, smp, width=0.38, color=BLUE, lw=0)
+    for i in range(7):
+        ax.text(x[i] - 0.2, nat[i] + 0.5, f"{nat[i]:.1f}", ha="center", fontsize=8, color=INK2)
+        ax.text(x[i] + 0.2, smp[i] + 0.5, f"{smp[i]:.1f}", ha="center", fontsize=8, color=INK)
+    ax.set_xticks(x)
+    ax.set_xticklabels(BAND_LABELS)
+    ax.set_ylabel("Share of training draws (%)")
+    ax.set_ylim(0, max(nat.max(), smp.max()) * 1.15)
+    clean(ax)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+    print("  sampling share natural", nat.round(2), "stratified", smp.round(2))
+
+
+def _strat_test_tiles(root: Path) -> pd.DataFrame:
+    st = pd.read_parquet(STRATA, columns=["tile_id", "gdp_band", "rwi_fifth"])
+    d = pd.concat([pd.read_parquet(p, columns=["tile_id", "tc", "tr", "tn", "pr", "pn", "split"])
+                   for p in root.glob("fold_*/target_eval_target_*_v1/preds/*.parquet")])
+    d = d[d["split"] == "test"].merge(st, on="tile_id", how="left")
+    assert len(d) == 3410136 and d["gdp_band"].notna().all()
+    return d
+
+
+def fig_strat_bands(out: Path) -> None:
+    """Stratified minus joint model, per GDP band, within-city RWI fifth and within-city US income fifth."""
+    from ae_landuse.eval.econ_report import _metrics
+    s, j = _strat_test_tiles(STRAT), _strat_test_tiles(JOINT)
+    panels = []
+    rows = []
+    for k in range(7):
+        ms, mj = _metrics(s[s.gdp_band == k]), _metrics(j[j.gdp_band == k])
+        rows.append((BAND_LABELS[k], mj["soft_mae"] - ms["soft_mae"], ms["macro_f1"] - mj["macro_f1"]))
+    panels.append(("GDP per capita band (US dollars)", rows))
+    rows = []
+    for k in range(1, 6):
+        ms, mj = _metrics(s[s.rwi_fifth == k]), _metrics(j[j.rwi_fifth == k])
+        rows.append((["Poorest", "2", "3", "4", "Richest"][k - 1], mj["soft_mae"] - ms["soft_mae"],
+                     ms["macro_f1"] - mj["macro_f1"]))
+    panels.append(("Wealth fifth in city, India + Africa", rows))
+    a = pd.read_csv(STRAT / "report/econ/acs_income/by_quintile_city.csv")
+    b = pd.read_csv(JOINT / "report/econ/acs_income/by_quintile_city.csv")
+    a, b = a[a.region == "all (pooled)"].sort_values("q_city"), b[b.region == "all (pooled)"].sort_values("q_city")
+    panels.append(("Income fifth in city, US",
+                   [(["Poorest", "2", "3", "4", "Richest"][i], bm - am, af - bf) for i, (am, bm, af, bf) in
+                    enumerate(zip(a.soft_mae_model, b.soft_mae_model, a.macro_f1_model, b.macro_f1_model))]))
+    fig = plt.figure(figsize=(11, 5.6))
+    used = head_in(fig, "The poorest GDP band gains 0.02 macro F1, but its soft MAE gets worse",
+                   ["Stratified sampling minus the joint model, on the same held-out test tiles.",
+                    "Green: stratified better. Red: stratified worse."])
+    top = 1 - (used + 0.15) / 5.6
+    gs = fig.add_gridspec(2, 3, left=0.1, right=0.98, bottom=0.08, top=top, hspace=0.55, wspace=0.25,
+                          width_ratios=[7, 4.5, 4.5])
+    for c, (ttl, rows) in enumerate(panels):
+        for r, (key, lab) in enumerate(((2, "Macro F1 gain"), (1, "Soft MAE reduction"))):
+            ax = fig.add_subplot(gs[r, c])
+            v = np.array([x[key] for x in rows])
+            ax.bar(range(len(v)), v, width=0.7, color=[GOOD if t >= 0 else BAD for t in v], alpha=0.8, lw=0)
+            ax.axhline(0, color=AXIS, lw=1)
+            ax.set_ylim(-0.012, 0.024) if key == 2 else ax.set_ylim(-0.009, 0.009)
+            ax.set_xticks(range(len(v)))
+            ax.set_xticklabels([x[0].replace("$", "") for x in rows], fontsize=8 if c == 0 else 8.5)
+            ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda t, _: f"{t:+.3f}" if t else "0"))
+            if c == 0:
+                ax.set_ylabel(lab)
+            if r == 0:
+                ax.set_title(ttl, loc="left", fontsize=10, fontweight="bold")
+            i = int(np.argmax(np.abs(v)))
+            ax.text(i, v[i] + (0.001 if v[i] >= 0 else -0.001), f"{v[i]:+.3f}", ha="center",
+                    va="bottom" if v[i] >= 0 else "top", fontsize=8)
+            clean(ax)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+    for ttl, rows in panels:
+        print("  ", ttl, [(x[0], round(x[1], 4), round(x[2], 4)) for x in rows])
+
+
+def fig_strat_cities(out: Path) -> None:
+    j = pd.read_csv(JOINT / "report/by_region.csv")
+    s = pd.read_csv(STRAT / "report/by_region.csv")
+    m = s.merge(j[["region", "n_vit", "soft_mae_vit", "macro_f1_vit"]], on="region", suffixes=("", "_j"))
+    assert len(m) == 37 and (m["n_vit"] == m["n_vit_j"]).all()
+    m["df"] = m["macro_f1_vit"] - m["macro_f1_vit_j"]
+    m["dm"] = m["soft_mae_vit_j"] - m["soft_mae_vit"]
+    m["grp"] = m["region"].map(group)
+    m["city"] = m["region"].map(city)
+    rows = []
+    for g in ("Africa", "India", "US"):
+        t = m[m["grp"] == g].sort_values("df", ascending=False)
+        rows.append((f"{g}: higher macro F1 in {(t['df'] > 0).sum()} of {len(t)}", 0, 0, True))
+        rows += [(r.city, r.df, r.dm, False) for r in t.itertuples()]
+    n = len(rows)
+    fig = plt.figure(figsize=(9, 0.205 * n + 2.1))
+    top = 1 - 1.75 / fig.get_figheight()
+    axf = fig.add_axes([0.20, 0.02, 0.33, top - 0.04])
+    axm = fig.add_axes([0.62, 0.02, 0.33, top - 0.04])
+    header(fig, "Stratified sampling helps some cities and hurts others",
+           [f"Macro F1 is higher in {(m['df'] > 0).sum()} of {len(m)} held-out cities and soft MAE is lower in "
+            f"{(m['dm'] > 0).sum()}.",
+            "Stratified sampling minus the joint model. Green: stratified better. Red: stratified worse.",
+            "Bars past the axis end show their value."])
+    caps = {axf: (-0.06, 0.06), axm: (-0.03, 0.03)}
+    for ax, key, ttl in ((axf, 1, "Macro F1 gain"), (axm, 2, "Soft MAE reduction")):
+        lo, hi = caps[ax]
+        for i, r in enumerate(rows):
+            y = n - 1 - i
+            if r[3]:
+                continue
+            v = r[key]
+            ax.barh(y, np.clip(v, lo, hi), height=0.72, color=GOOD if v >= 0 else BAD, alpha=0.75, lw=0)
+            if v > hi:
+                ax.text(hi, y, f" +{v:.3f}", va="center", fontsize=8)
+            elif v < lo:
+                ax.text(lo, y, f"{v:.3f} ", va="center", ha="right", fontsize=8)
+        ax.set_xlim(lo - (0.02 if key == 1 else 0.01), hi + (0.02 if key == 1 else 0.01))
+        ax.set_xticks([-0.05, 0, 0.05] if key == 1 else [-0.02, 0, 0.02])
+        ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda t, _: f"{t:+.2f}" if t else "0"))
+        ax.set_ylim(-0.6, n - 0.4)
+        ax.axvline(0, color=AXIS, lw=1)
+        ax.set_yticks([])
+        ax.xaxis.tick_top()
+        ax.set_title(ttl, fontsize=9.5, fontweight="bold", loc="left", pad=14)
+        clean(ax, "x")
+        ax.spines["bottom"].set_visible(False)
+    for i, r in enumerate(rows):
+        y = n - 1 - i
+        if r[3]:
+            axf.annotate(r[0], (0.012, y), xycoords=("figure fraction", "data"), fontsize=9.5,
+                         fontweight="bold", va="center")
+        else:
+            axf.annotate(r[0], (0.19, y), xycoords=("figure fraction", "data"), ha="right", va="center",
+                         fontsize=8.5)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
 
 def main() -> None:
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else "docs/reports/figures")
+    """Usage: make_report_figures.py [out_dir] [--strat-only]"""
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    out = Path(args[0] if args else "docs/reports/figures")
     out.mkdir(parents=True, exist_ok=True)
-    fig_headline(out / "headline.png")
-    fig_folds(out / "folds.png")
-    fig_region_results(out / "region_results.png")
-    fig_city_gains(out / "city_gains.png")
-    fig_settlement(out / "settlement.png")
-    fig_f1_gdp(out / "f1_vs_gdp.png")
-    fig_spearman(out / "spearman.png")
-    fig_nres_recall(out / "nres_recall.png")
-    fig_global_fifths(out / "global_fifths.png")
-    fig_rwi(out / "rwi_fifths.png")
-    fig_us_income(out / "us_income_fifths.png")
+    if "--strat-only" not in sys.argv:
+        fig_headline(out / "headline.png")
+        fig_folds(out / "folds.png")
+        fig_region_results(out / "region_results.png")
+        fig_city_gains(out / "city_gains.png")
+        fig_settlement(out / "settlement.png")
+        fig_f1_gdp(out / "f1_vs_gdp.png")
+        fig_spearman(out / "spearman.png")
+        fig_nres_recall(out / "nres_recall.png")
+        fig_global_fifths(out / "global_fifths.png")
+        fig_rwi(out / "rwi_fifths.png")
+        fig_us_income(out / "us_income_fifths.png")
+        print(region_table().round(3).to_string())
+    fig_strat_sampling(out / "strat_sampling.png")
+    fig_strat_bands(out / "strat_bands.png")
+    fig_strat_cities(out / "strat_cities.png")
     print("wrote", sorted(p.name for p in out.glob("*.png")))
-    print(region_table().round(3).to_string())
-
 
 if __name__ == "__main__":
     main()

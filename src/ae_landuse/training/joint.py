@@ -6,6 +6,11 @@ Design (DDP, one process per GPU, launched by `ae-landuse train-joint`):
   * Training regions are sharded across ranks by tile count (each rank holds only its regions' patches on its GPU;
     37 cities do not fit on one GPU). Every step each rank takes the next slice of its own permutation, so the global
     batch (~batch_size) draws every training tile exactly once per epoch, i.e. natural tile counts across cities.
+  * Optional economic stratification (`strata`, see training.strata): every training tile gets a sampling weight
+    from its GDP-per-capita band and within-city RWI fifth (temperature `strata_tau`, capped at `strata_cap` x mean).
+    An epoch then draws the same number of tiles (n_total) WITH replacement: each rank draws its share
+    n_total * (its weight sum / total weight sum) from its own tiles by weight, so the global draw follows the weights
+    exactly while ranks keep only their own regions.
     The loss is scaled so DDP's gradient average equals the mean loss over the global batch (as in finetune).
   * Side-feature normalisation (mu/sd of the AE centre bands and side columns) is computed over the training tiles
     of the fold (all-reduced sums), never touching a held-out region; it is saved with the model like train-full's.
@@ -76,7 +81,7 @@ class ShardSet:
         self.device = device
         self.n = len(df)
         self.parts: list[tuple[TilePredictor, int]] = []
-        chipped = df["region"].map(lambda r: chip_source.is_chipped(paths, r)).to_numpy(bool)
+        chipped = df["region"].map({r: chip_source.is_chipped(paths, r) for r in df["region"].unique()}).to_numpy(bool)  # once per region (2 stats each)
         frames, off = [], 0
         for kind in (False, True):
             d = df[chipped == kind].reset_index(drop=True)
@@ -135,6 +140,10 @@ class JointSpec:
     use_s2: bool = True
     inputs: InputSpec = InputSpec()
     fold: dict[str, Any] = field(default_factory=dict)  # fold id / k / assignment, recorded in the payload
+    strata: Path | None = None  # strata.parquet from `joint-strata`; None = natural tile counts
+    strata_tau: float = 1.0  # 1 = natural counts, 0 = every GDP band / RWI fifth even
+    strata_cap: float = 10.0  # max tile weight as a multiple of the mean
+    strata_lift_below: float | None = 20_000.0  # only GDP bands below this are evened out; None = all bands
 
 
 def _region_dirs(spec: JointSpec, paths: PathsConfig) -> dict[str, Path]:
@@ -183,7 +192,7 @@ def train_joint(spec: JointSpec, paths: PathsConfig, device: torch.device, ctx: 
     val_regions = tuple(sorted(spec.heldout))
     cfg = target_features.feature_cfg(train_regions, paths, use_rings=spec.use_rings, use_s2=spec.use_s2)
     side_cols = tuple(cfg.side_columns)
-    cols = ["region", "utm_x", "utm_y", "tc", "tr", "tn", *AE_BANDS, *side_cols]
+    cols = ["region", "utm_x", "utm_y", "tc", "tr", "tn", *AE_BANDS, *side_cols, *(["tile_id"] if spec.strata else [])]
 
     # ---- sizes (rank 0 counts once; every rank reads the same json) -> region shards
     sizes_path = run_dir / "_sizes.json"
@@ -201,6 +210,27 @@ def train_joint(spec: JointSpec, paths: PathsConfig, device: torch.device, ctx: 
     my_val = assign_regions(sizes["val"], world)[rank] if val_regions else []
     rank_sizes = [sum(sizes["train"][r] for r in tr_assign[q]) for q in range(world)]
     n_total = sum(rank_sizes)
+    draw_sizes = rank_sizes
+    strata_info: dict[str, Any] | None = None
+    if spec.strata:
+        from ae_landuse.training import strata as strata_mod
+
+        st = pd.read_parquet(spec.strata, columns=["tile_id", "region", "gdp_band", "rwi_fifth"],
+                             filters=[("region", "in", list(train_regions))])
+        if len(st) != n_total or st["tile_id"].duplicated().any():
+            raise RuntimeError(f"strata cover {len(st):,} training tiles, expected {n_total:,} (rebuild joint-strata)")
+        st["w"] = strata_mod.fold_weights(st, spec.strata_tau, spec.strata_cap, spec.strata_lift_below)
+        w_reg = st.groupby("region")["w"].sum()
+        w_rank = np.array([w_reg[list(tr_assign[q])].sum() for q in range(world)])
+        exact = n_total * w_rank / w_rank.sum()
+        draw_sizes = np.floor(exact).astype(int)
+        draw_sizes[np.argsort(-(exact - draw_sizes))[:n_total - draw_sizes.sum()]] += 1  # largest remainder
+        draw_sizes = [int(x) for x in draw_sizes]
+        strata_info = {"path": str(spec.strata), "tau": spec.strata_tau, "cap": spec.strata_cap,
+                       "lift_below": spec.strata_lift_below,
+                       "draw_sizes": draw_sizes, **strata_mod.describe(st, st["w"].to_numpy())}
+        st_w = st.set_index("tile_id")["w"]
+        del st
 
     # ---- normalisation over the fold's training tiles (all ranks' sums)
     t0 = time.time()
@@ -225,6 +255,17 @@ def train_joint(spec: JointSpec, paths: PathsConfig, device: torch.device, ctx: 
         raise RuntimeError(f"normalisation saw {int(nn_)} tiles, expected {n_total}")
 
     npy_dir = raw_npy_dir(cfg)
+    w_local = None
+    if spec.strata:
+        from ae_landuse.eval import chip_source
+
+        chipped = df["region"].map({r: chip_source.is_chipped(paths, r) for r in df["region"].unique()}).to_numpy(bool)  # once per region (2 stats each)
+        order = np.concatenate([np.flatnonzero(~chipped), np.flatnonzero(chipped)])  # ShardSet's row order
+        wv = st_w.reindex(df["tile_id"].to_numpy()[order]).to_numpy()
+        if np.isnan(wv).any():
+            raise RuntimeError(f"{int(np.isnan(wv).sum())} rank-local tiles have no strata weight")
+        w_local = torch.from_numpy(wv).to(device=device, dtype=torch.float64)
+        del st_w
     data = ShardSet(df, side_cols, norm, paths, device, tcfg, spec.inputs, npy_dir)
     del df
     y = torch.stack([data.tr, data.tn], dim=1)
@@ -232,6 +273,14 @@ def train_joint(spec: JointSpec, paths: PathsConfig, device: torch.device, ctx: 
         if my_val else None
     v_code = (torch.from_numpy(pd.Categorical(vdata.regions, categories=list(val_regions)).codes.astype(np.int64))
               .to(device) if vdata is not None else None)
+    if strata_info is not None:
+        log(f"economic strata ({spec.strata}, tau={spec.strata_tau}, cap={spec.strata_cap}, "
+            f"lift_below={spec.strata_lift_below}): per-rank draws {draw_sizes} "
+            f"(tiles {rank_sizes}); GDP band % natural->sampled "
+            + ", ".join(f"{k} {v['natural_pct']}->{v['sampled_pct']}" for k, v in strata_info["gdp_band"].items())
+            + "; RWI fifth % " + ", ".join(f"{k} {v['natural_pct']}->{v['sampled_pct']}"
+                                         for k, v in strata_info["rwi_fifth"].items())
+            + f"; max weight {strata_info['max_repeat']}")
     log(f"Joint fold {spec.fold.get('fold', '?')}: train {n_total:,} tiles over {len(train_regions)} regions, "
         f"held-out {list(val_regions)} ({sum(sizes['val'].values()):,} val tiles); world={world}; rank0 holds "
         f"{my_train} ({rank_sizes[0]:,}) + val {my_val}; data ready in {time.time() - t0:.0f}s")
@@ -259,11 +308,13 @@ def train_joint(spec: JointSpec, paths: PathsConfig, device: torch.device, ctx: 
     es_cfg = spec.early_stop
     es = EarlyStopping(metric=es_cfg.metric, mode=es_cfg.mode, patience=es_cfg.patience, min_delta=es_cfg.min_delta)
     steps = max(1, n_total // tcfg.batch_size)
-    gb = global_batch_sizes(rank_sizes, steps)
+    gb = global_batch_sizes(draw_sizes, steps)
+    n_draw = draw_sizes[rank]
     sig = {"train_regions": list(train_regions), "heldout": list(val_regions), "n": n_total, "world": world,
            "batch_size": tcfg.batch_size, "max_epochs": tcfg.epochs, "lr": tcfg.lr, "seed": tcfg.seed, "loss": spec.loss,
            "early_stop": asdict(es_cfg), "use_rings": spec.use_rings, "use_s2": spec.use_s2, "input": asdict(spec.inputs),
-           "embedding": paths.embedding}
+           "embedding": paths.embedding,
+           **({"strata": {k: strata_info[k] for k in ("path", "tau", "cap", "lift_below", "draw_sizes")}} if strata_info else {})}
     history: list[dict[str, Any]] = []
     start_ep = 0
     last_path = ck_dir / "last.pt"
@@ -284,10 +335,10 @@ def train_joint(spec: JointSpec, paths: PathsConfig, device: torch.device, ctx: 
     def payload(epoch: int, val: dict[str, Any] | None) -> dict[str, Any]:
         return {"model": {k: v.detach().cpu() for k, v in net.state_dict().items()}, **norm,
                 "ae_mode": "centre", "s2_level": "tile", "side_dim": len(side_cols), "level": "tile", "task": "2way",
-                "balance_strategy": "tile_balance", "use_rings": spec.use_rings, "train_n": n_total,
+                "balance_strategy": "econ_strata" if strata_info else "tile_balance", "use_rings": spec.use_rings, "train_n": n_total,
                 "train_regions": list(train_regions), "epoch": epoch, "val": val, "history": history,
                 "train_world": world, "tcfg": asdict(tcfg), "loss": spec.loss, "embedding": paths.embedding,
-                "use_s2": spec.use_s2, "input": asdict(spec.inputs), "augment": {},
+                "use_s2": spec.use_s2, "input": asdict(spec.inputs), "augment": {}, "sampling": strata_info,
                 "joint": {"cohorts": [Path(c).name for c in spec.cohort_dirs], "heldout": list(val_regions), **spec.fold}}
 
     log(f"global batch ~{tcfg.batch_size} (min {gb.min()}, max {gb.max()}) x {steps} steps/epoch; lr {tcfg.lr} "
@@ -297,11 +348,14 @@ def train_joint(spec: JointSpec, paths: PathsConfig, device: torch.device, ctx: 
     ep = start_ep
     while ep < tcfg.epochs and not es.stopped:
         model.train()
-        perm = torch.randperm(data.n, generator=gen).to(device)
+        if w_local is not None:  # stratified: n_draw tiles by weight, with replacement (CPU generator -> resumable)
+            perm = torch.multinomial(w_local.cpu(), n_draw, replacement=True, generator=gen).to(device)
+        else:
+            perm = torch.randperm(data.n, generator=gen).to(device)
         tot = torch.zeros(2, device=device, dtype=torch.float64)
         t_ep = time.time()
         for k in range(steps):
-            lo, hi = step_bounds(data.n, steps, k)
+            lo, hi = step_bounds(n_draw, steps, k)
             ii, x = data.gather(perm[lo:hi])
             err = model(x, ae_passthrough(x, data.sa[ii]), data.ss[ii]) - y[ii]
             s = loss_of(err).sum()

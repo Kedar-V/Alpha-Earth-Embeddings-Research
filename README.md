@@ -8,12 +8,12 @@ The code covers 37 cities: 10 US metros, 10 Indian cities and 17 African cities.
 
 [kedar-v.github.io/Alpha-Earth-Embeddings-Research](https://kedar-v.github.io/Alpha-Earth-Embeddings-Research/) shows each stage of the pipeline, from data collection to metrics. Click a block to see its details.
 
-[![Pipeline diagram, opening view](docs/img/site_overview.png)](https://kedar-v.github.io/Alpha-Earth-Embeddings-Research/)
+[![Pipeline diagram, opening view](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/img/site_overview.png)](https://kedar-v.github.io/Alpha-Earth-Embeddings-Research/)
 
 <details>
 <summary>Full diagram</summary>
 
-[![Pipeline diagram, all ten stages](docs/img/site_pipeline.png)](https://kedar-v.github.io/Alpha-Earth-Embeddings-Research/)
+[![Pipeline diagram, all ten stages](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/img/site_pipeline.png)](https://kedar-v.github.io/Alpha-Earth-Embeddings-Research/)
 
 </details>
 

@@ -186,6 +186,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_tj.add_argument("--min-epochs", type=int, default=2)
     p_tj.add_argument("--es-metric", default="selection_score")
     p_tj.add_argument("--gpus", type=int, default=0)
+    g = p_tj.add_argument_group("economic stratification (training.strata)")
+    g.add_argument("--strata", type=Path, default=None, help="strata.parquet from joint-strata; omit = natural tile counts")
+    g.add_argument("--strata-tau", type=float, default=0.5, help="1 = natural counts, 0 = every GDP band / RWI fifth even")
+    g.add_argument("--strata-cap", type=float, default=10.0, help="Max tile weight as a multiple of the mean")
+    g.add_argument("--strata-lift-below", type=float, default=20000.0,
+                   help="Only GDP-per-capita bands below this are evened out (0 = every band)")
+    p_js = sub.add_parser("joint-strata", help="Tag every cohort tile with a GDP-per-capita band and within-city RWI fifth")
+    p_js.add_argument("--cohorts", required=True, help="Comma-separated cohorts")
+    p_js.add_argument("--out", type=Path, required=True, help="Output dir (strata.parquet, strata_meta.json)")
+    p_js.add_argument("--rwi-dir", type=Path, required=True)
+    p_js.add_argument("--gdppc", required=True, help="GDP per capita raster as PATH[:BAND]")
+    p_js.add_argument("--ghsl-dir", type=Path, default=None, help="GHSL BUILT-S tiles (default: the pipeline's)")
     p_jr = sub.add_parser("joint-report", help="Pool the k-fold held-out predictions into one report per cohort + all")
     p_jr.add_argument("--root", type=Path, required=True)
     p_je = sub.add_parser("joint-econ", help="k-fold held-out performance by economic indicator (RWI, GDP pc, HDI)")
@@ -295,7 +307,10 @@ def _ddp_init() -> tuple[bool, int, int]:
     local_rank = int(os.environ.get("LOCAL_RANK", 0))
     torch.cuda.set_device(local_rank)
     if ddp:
-        dist.init_process_group("nccl")
+        import datetime
+
+        # 60 min: ranks load different regions from disk and can reach the first collective minutes apart
+        dist.init_process_group("nccl", timeout=datetime.timedelta(minutes=60))
     return ddp, (dist.get_rank() if ddp else 0), local_rank
 
 
@@ -476,7 +491,9 @@ def _train_joint(args: argparse.Namespace, paths: PathsConfig) -> None:
                          heldout=tuple(fj["folds"][args.fold]), tcfg=TrainConfig(epochs=args.epochs, batch_size=args.batch_size),
                          run_dir=run_dir, loss=args.loss, early_stop=es, use_rings=not args.no_rings, use_s2=not args.no_s2,
                          inputs=InputSpec(bands=args.bands, pixel_norm=args.pixel_norm, mask_nodata=args.mask_nodata),
-                         fold={"fold": args.fold, "k": fj["k"], "folds": fj["folds"]})
+                         fold={"fold": args.fold, "k": fj["k"], "folds": fj["folds"]},
+                         strata=args.strata.resolve() if args.strata else None, strata_tau=args.strata_tau,
+                         strata_cap=args.strata_cap, strata_lift_below=args.strata_lift_below or None)
         device = torch.device(f"cuda:{local_rank}")
         if rank == 0:
             run_dir.mkdir(parents=True, exist_ok=True)
@@ -635,6 +652,23 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.command == "train-joint":
         _train_joint(args, paths)
+        return
+
+    if args.command == "joint-strata":
+        import json
+
+        from ae_landuse.training.strata import build_strata
+
+        gp = args.gdppc
+        path, band = (gp.rsplit(":", 1)[0], int(gp.rsplit(":", 1)[1])) if gp.rsplit(":", 1)[-1].isdigit() else (gp, 1)
+        out = args.out.resolve()
+        ctx = RunContext(base_dir=out, run_dir=out, tag="strata", launch_meta={k: str(v) for k, v in vars(args).items()})
+        with ctx:
+            meta = build_strata(tuple(_cohort_dir(paths, c.strip()) for c in args.cohorts.split(",") if c.strip()), paths,
+                                out, args.rwi_dir, (path, band), args.ghsl_dir, log=lambda m: ctx.log(m, stage="strata"))
+            ctx.mark_done({"n_tiles": meta["n_tiles"], "band_counts": meta["band_counts"],
+                           "strata": str(out / "strata.parquet")})
+        print(json.dumps(meta["band_counts"]))
         return
 
     if args.command == "joint-econ":
