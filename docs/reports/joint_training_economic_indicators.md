@@ -75,7 +75,7 @@ Cells show soft MAE / macro F1.
 
 ## Economic indicators
 
-Data: GDP per capita 2022 (Kummu et al. 2025) and HDI 2015 (Kummu et al. 2018) are compared across cities. Meta's Relative Wealth Index (about 2.4 km, Indian and African cities only) is compared inside each country.
+Data: GDP per capita 2022 ([Kummu et al. 2025](https://doi.org/10.1038/s41597-025-04487-x)) and HDI 2015 ([Kummu et al. 2018](https://doi.org/10.1038/sdata.2018.4)) are compared across cities. Meta's [Relative Wealth Index](https://data.humdata.org/dataset/relative-wealth-index) ([Chi et al. 2022](https://doi.org/10.1073/pnas.2113658119); about 2.4 km, Indian and African cities only) is compared inside each country.
 
 ### Across cities: GDP per capita and HDI
 
@@ -134,7 +134,7 @@ Cells show soft MAE / macro F1.
 
 ![Macro F1 by household income fifth, US-wide, within cities and per city](https://raw.githubusercontent.com/Kedar-V/Alpha-Earth-Embeddings-Research/master/docs/reports/figures/us_income_fifths.png)
 
-Data: median household income of the census tract that contains each tile (US Census ACS, 2014–2018), with 98.7% of US tiles matched.
+Data: median household income of the census tract that contains each tile ([US Census ACS, 2014–2018](https://data.census.gov/table/ACSDT5Y2018.B19013)), with 98.7% of US tiles matched.
 
 - With US-wide fifths, joint model macro F1 falls from 0.885–0.895 in the three poorest fifths to 0.832–0.844 in the two richest.
 - New York, San Francisco and Boston make up 43% of the richest fifth, and richer cities have lower joint model macro F1 (ρ = −0.88).
