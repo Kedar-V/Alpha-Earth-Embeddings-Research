@@ -75,7 +75,12 @@ Cells show soft MAE / macro F1.
 
 ## Economic indicators
 
-Data: GDP per capita 2022 ([Kummu et al. 2025](https://doi.org/10.1038/s41597-025-04487-x)) and HDI 2015 ([Kummu et al. 2018](https://doi.org/10.1038/sdata.2018.4)) are compared across cities. Meta's [Relative Wealth Index](https://data.humdata.org/dataset/relative-wealth-index) ([Chi et al. 2022](https://doi.org/10.1073/pnas.2113658119); about 2.4 km, Indian and African cities only) is compared inside each country.
+| Indicator | Source | Resolution | Cities | Test tiles with a value | Used for |
+| --- | --- | --- | --- | --- | --- |
+| GDP per capita (PPP), 2022 | [Kummu et al. 2025](https://doi.org/10.1038/s41597-025-04487-x) | 5 arc-min grid (about 9 km), admin-2 values | 37 | 99.9% or more in every country | Across cities, global fifths |
+| Human Development Index, 2015 | [Kummu et al. 2018](https://doi.org/10.1038/sdata.2018.4) | 5 arc-min grid (about 9 km) | 37 | 99.9% or more in every country | Across cities, global fifths |
+| Relative Wealth Index | Meta, [dataset](https://data.humdata.org/dataset/relative-wealth-index) and [Chi et al. 2022](https://doi.org/10.1073/pnas.2113658119) | About 2.4 km cells | 27 (India and Africa) | 90–100% per country | Fifths inside each country |
+| Median household income, 2014–2018 | [US Census ACS](https://data.census.gov/table/ACSDT5Y2018.B19013) | Census tract | 10 (US) | 98.7% | Fifths US-wide and inside each city |
 
 ### Across cities: GDP per capita and HDI
 
