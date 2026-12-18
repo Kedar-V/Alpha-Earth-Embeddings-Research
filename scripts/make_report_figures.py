@@ -15,7 +15,9 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.patches
 import matplotlib.pyplot as plt
+import matplotlib.ticker
 import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
@@ -240,14 +242,316 @@ def fig_us_income(out: Path) -> None:
                     out, (0.6, 1.0), [0.6, 0.7, 0.8, 0.9, 1.0], (10, 8.4), "joint")
 
 
+# ---------------------------------------------------------------- shared helpers for the summary figures
+ORANGE, AQUA = "#f47230", "#00b894"          # categorical slots 2-3 (validated all-pairs with slot 1)
+SUCCESS = "#006c10"                          # "delta up good" text ink
+SERIES = {  # model -> (color, marker); marker shape is the secondary identity channel
+    "Joint model": (BLUE, "o"), "Comparison model": (ORANGE, "s"), "Zero-shot from US": (AQUA, "^"), "GHSL": (GREY, "D"),
+}
+
+
+def head_in(fig, title, lines, size=13):
+    """Title + subtitle lines placed in inches from the top, so spacing is the same at any figure height."""
+    h = fig.get_figheight()
+    fig.text(0.012, 1 - 0.18 / h, title, fontsize=size, fontweight="bold", va="top")
+    for i, s in enumerate(lines):
+        fig.text(0.012, 1 - (0.52 + 0.24 * i) / h, s, fontsize=9.5, color=INK2, va="top")
+    return 0.52 + 0.24 * len(lines)  # inches used
+
+
+def legend_markers(fig, y_in, names, extra=None):
+    h = fig.get_figheight()
+    y = 1 - y_in / h
+    x = 0.012
+    for nm in names:
+        col, mk = SERIES[nm]
+        fig.add_artist(plt.Line2D([x + 0.008], [y], marker=mk, ms=7, color=col, mec="white", mew=1, lw=0,
+                                  transform=fig.transFigure))
+        fig.text(x + 0.022, y, nm, fontsize=9.5, va="center")
+        x += 0.022 + 0.0075 * len(nm) + 0.03
+    if extra:
+        fig.text(x, y, extra, fontsize=9.5, va="center", color=INK2)
+
+
+def pooled(path: Path, key: str = "report") -> tuple[float, float]:
+    import json
+    t = json.load(open(path))[key]["test"]["vit"]
+    return t["soft_mae"], t["macro_f1"]
+
+
+def joint_pooled() -> dict:
+    import json
+    d = json.load(open(JOINT / "summary_report.json"))
+    out = {}
+    for name, key in (("India", "target_IND_v1"), ("Africa", "target_AFRICA_v1"), ("US", "target_USA_v1"),
+                      ("All 37 cities", "all")):
+        t = d[key]["test"]
+        out[name] = {"joint": (t["vit"]["soft_mae"], t["vit"]["macro_f1"]), "ghsl": (t["ghsl"]["soft_mae"], t["ghsl"]["macro_f1"]),
+                     "n": t["vit"]["n"]}
+    return out
+
+
+def region_table() -> pd.DataFrame:
+    jp = joint_pooled()
+    s = "summary_report_share_calib.json"
+    comp = {"India": pooled(FT_IND / s), "Africa": pooled(FT_AFR / s), "US": pooled(US_LORO / s)}
+    zs = {"India": pooled(FT_IND / s, "report_zero_shot"), "Africa": pooled(FT_AFR / s, "report_zero_shot")}
+    rows = []
+    for r, v in jp.items():
+        for model, val in (("Joint model", v["joint"]), ("Comparison model", comp.get(r)),
+                           ("Zero-shot from US", zs.get(r)), ("GHSL", v["ghsl"])):
+            if val is not None:
+                rows.append({"region": r, "model": model, "soft_mae": val[0], "macro_f1": val[1], "n": v["n"]})
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------- 0. headline stat tiles
+def fig_headline(out: Path) -> None:
+    t = region_table().set_index(["region", "model"])
+    b = pd.read_csv(JOINT / "report/by_region.csv")
+    wins = int((b["soft_mae_vit"] < b["soft_mae_ghsl"]).sum())
+    tiles = []
+    for r, base in (("India", "fine-tuned model"), ("Africa", "fine-tuned model"), ("US", "US-only model")):
+        j, c = t.loc[(r, "Joint model"), "soft_mae"], t.loc[(r, "Comparison model"), "soft_mae"]
+        tiles.append((f"{r}: soft MAE", f"{j:.3f}", f"vs {c:.3f}, {base}", j - c))
+    a = t.loc[("All 37 cities", "Joint model"), "soft_mae"], t.loc[("All 37 cities", "GHSL"), "soft_mae"]
+    tiles.append(("Cities better than GHSL", f"{wins} of {len(b)}", f"soft MAE {a[0]:.3f} vs {a[1]:.3f} (GHSL)", None))
+    fig = plt.figure(figsize=(10, 2.5))
+    head_in(fig, "One joint model is better than fine-tuning in India and Africa and equal to the US-only model in the US",
+            ["Held-out test tiles, 37 cities. Soft MAE: lower is better."], size=11.5)
+    w, gap, x0, y0, th = 0.235, 0.012, 0.012, 0.06, 0.6
+    for i, (lab, val, sub, d) in enumerate(tiles):
+        x = x0 + i * (w + gap)
+        fig.add_artist(matplotlib.patches.FancyBboxPatch((x, y0), w, th, boxstyle="round,pad=0,rounding_size=0.02",
+                                                         transform=fig.transFigure, fc="#f9f9f9", ec="#e7e7e7", lw=1))
+        fig.text(x + 0.015, y0 + th - 0.08, lab, fontsize=9.5, color=INK2, va="top")
+        fig.text(x + 0.015, y0 + th - 0.24, val, fontsize=24, fontweight="bold", va="top")
+        fig.text(x + 0.015, y0 + 0.17, sub, fontsize=9, color=INK2, va="top")
+        if d is not None:
+            if abs(d) < 0.005:
+                txt, col = f"= about equal ({d:+.3f})", INK2
+            else:
+                txt, col = (f"▼ {abs(d):.3f} lower error", SUCCESS) if d < 0 else (f"▲ {d:.3f} higher error", BAD)
+            fig.text(x + 0.015, y0 + 0.08, txt, fontsize=9, color=col, fontweight="bold", va="top")
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 1. the 10 folds
+def fig_folds(out: Path) -> None:
+    import json
+    f = json.load(open(JOINT / "folds.json"))
+    b = pd.read_csv(JOINT / "report/by_region.csv")
+    n_by = b.set_index("region")["n_vit"]
+    k = len(f["folds"])
+    fig = plt.figure(figsize=(10, 5.6))
+    used = head_in(fig, "Each fold holds out 1 US, 1 Indian and 1–2 African cities",
+                   [f"{k} models, each trained from scratch on the other cities and scored on the held-out cities' test tiles.",
+                    "Every one of the 37 cities is scored once, as a city the model never trained on."])
+    ax = fig.add_axes([0.012, 0.03, 0.976, 1 - (used + 0.25) / 5.6 - 0.03])
+    cols = {"US": 0.07, "India": 0.25, "Africa": 0.43}
+    bar_x0, bar_w = 0.78, 0.15
+    ax.set_xlim(0, 1)
+    ax.set_ylim(k + 0.2, -0.9)
+    ax.axis("off")
+    for g, x in cols.items():
+        ax.text(x, -0.6, g, fontsize=10, fontweight="bold", va="center")
+    ax.text(bar_x0, -0.6, "Held-out test tiles", fontsize=10, fontweight="bold", va="center")
+    nmax = max(sum(n_by[r] for r in fold) for fold in f["folds"])
+    for i, fold in enumerate(f["folds"]):
+        ax.text(0.0, i, f"Fold {i + 1}", fontsize=9, color=INK2, va="center")
+        by = {"US": [], "India": [], "Africa": []}
+        for r in fold:
+            by[group(r)].append(city(r))
+        for g, names in by.items():
+            x = cols[g]
+            for nm in names:
+                wch = 0.0072 * len(nm) + 0.02
+                ax.add_patch(matplotlib.patches.FancyBboxPatch((x, i - 0.32), wch, 0.64, boxstyle="round,pad=0,rounding_size=0.012",
+                                                               fc="#f0f0f0", ec="none", mutation_aspect=1 / 25))
+                ax.text(x + 0.009, i, nm, fontsize=8.5, va="center")
+                x += wch + 0.008
+        n = sum(n_by[r] for r in fold)
+        ax.add_patch(matplotlib.patches.Rectangle((bar_x0, i - 0.22), bar_w * n / nmax, 0.44, fc=BLUE, ec="none"))
+        ax.text(bar_x0 + bar_w * n / nmax + 0.006, i, f"{n:,}", fontsize=8.5, va="center", color=INK)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 2. region results, all models
+def fig_region_results(out: Path) -> None:
+    t = region_table()
+    regions = ["India", "Africa", "US", "All 37 cities"]
+    fig = plt.figure(figsize=(10, 3.9))
+    used = head_in(fig, "The joint model has the lowest error in India and Africa and matches the US-only model in the US",
+                   ["Held-out test tiles. Comparison model: fine-tuned model in India and Africa, US-only model in the US."],
+                   size=11.5)
+    legend_markers(fig, used + 0.12, list(SERIES))
+    top = 1 - (used + 0.62) / 3.9
+    for j, (met, ttl, lim) in enumerate((("soft_mae", "Soft MAE (lower is better)", (0.10, 0.28)),
+                                          ("macro_f1", "Macro F1 (higher is better)", (0.58, 0.92)))):
+        ax = fig.add_axes([0.13 + j * 0.45, 0.1, 0.38, top - 0.1])
+        for i, r in enumerate(regions):
+            d = t[t.region == r]
+            ax.hlines(i, d[met].min(), d[met].max(), color=GRID, lw=2, zorder=1)
+            for _, row in d.iloc[::-1].iterrows():  # joint model drawn last, on top
+                col, mk = SERIES[row.model]
+                ax.scatter(row[met], i, marker=mk, s=60, color=col, edgecolor="white", linewidth=1.5,
+                           zorder=4 if row.model == "Joint model" else 3)
+                if row.model == "Joint model":
+                    ax.text(row[met], i - 0.3, f"{row[met]:.3f}", ha="center", fontsize=8.5, color=INK)
+        ax.set_ylim(len(regions) - 0.5, -0.7)
+        ax.set_xlim(*lim)
+        ax.set_yticks(range(len(regions)))
+        ax.set_yticklabels(regions if j == 0 else [], fontsize=9.5, color=INK)
+        ax.set_title(ttl, loc="left", fontsize=10, fontweight="bold")
+        clean(ax, "x")
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
+def dumbbell(ax, labels, a, b, lim, fmt="{:.3f}", label_rows=()):
+    for i, (x1, x2) in enumerate(zip(a, b)):
+        ax.hlines(i, min(x1, x2), max(x1, x2), color=GRID, lw=2, zorder=1)
+        ax.scatter(x2, i, marker="D", s=50, color=GREY, edgecolor="white", linewidth=1.5, zorder=3)
+        ax.scatter(x1, i, marker="o", s=60, color=BLUE, edgecolor="white", linewidth=1.5, zorder=3)
+        if i in label_rows:
+            ax.text(x1, i - 0.28, fmt.format(x1), ha="center", fontsize=8.5)
+            ax.text(x2, i - 0.28, fmt.format(x2), ha="center", fontsize=8.5)
+    ax.set_ylim(len(labels) - 0.5, -0.7)
+    ax.set_xlim(*lim)
+    ax.set_yticks(range(len(labels)))
+    ax.set_yticklabels(labels, fontsize=9.5, color=INK)
+    clean(ax, "x")
+
+
+# ---------------------------------------------------------------- 3. settlement type
+def fig_settlement(out: Path) -> None:
+    s = pd.read_csv(JOINT / "report/all/test_by_smod_l1.csv")
+    s = s[s["smod_l1"].isin(["rural", "semi_urban", "urban"])]
+    labels = [f"{x.replace('_', '-').capitalize()} ({n:,} tiles)" for x, n in zip(s["smod_l1"], s["n_vit"])]
+    fig = plt.figure(figsize=(10, 3.2))
+    used = head_in(fig, "The gap to GHSL is largest in rural tiles",
+                   ["Held-out test tiles of all 37 cities, by GHSL settlement type."])
+    legend_markers(fig, used + 0.12, ["Joint model", "GHSL"])
+    top = 1 - (used + 0.6) / 3.2
+    ax1 = fig.add_axes([0.24, 0.12, 0.34, top - 0.12])
+    dumbbell(ax1, labels, s["soft_mae_vit"], s["soft_mae_ghsl"], (0.12, 0.30), label_rows=(0,))
+    ax1.set_title("Soft MAE (lower is better)", loc="left", fontsize=10, fontweight="bold")
+    ax2 = fig.add_axes([0.64, 0.12, 0.34, top - 0.12])
+    dumbbell(ax2, labels, s["macro_f1_vit"], s["macro_f1_ghsl"], (0.45, 0.92), label_rows=(0,))
+    ax2.set_yticklabels([])
+    ax2.set_title("Macro F1 (higher is better)", loc="left", fontsize=10, fontweight="bold")
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 4. Spearman correlations by indicator
+def fig_spearman(out: Path) -> None:
+    import json
+    inds = [("gdppc", "GDP per capita (37 cities)"), ("hdi", "HDI (37 cities)"), ("rwi", "Relative Wealth Index (27 cities)")]
+    sp = {k: json.load(open(JOINT / f"report/econ/{k}/summary.json"))["city_spearman"] for k, _ in inds}
+    fig = plt.figure(figsize=(10, 3.3))
+    used = head_in(fig, "Only GHSL accuracy follows city wealth",
+                   ["Spearman ρ between a city's indicator value and its score. Filled marker: p < 0.05. Hollow: not significant."])
+    legend_markers(fig, used + 0.12, ["Joint model", "GHSL"])
+    top = 1 - (used + 0.6) / 3.3
+    for j, (met, ttl) in enumerate((("soft_mae", "Soft MAE"), ("macro_f1", "Macro F1"))):
+        ax = fig.add_axes([0.25 + j * 0.39, 0.12, 0.33, top - 0.12])
+        ax.axvline(0, color=AXIS, lw=1)
+        for i, (k, _) in enumerate(inds):
+            for model, key, dy in (("Joint model", f"{met}_model", -0.12), ("GHSL", f"{met}_ghsl", 0.12)):
+                col, mk = SERIES[model]
+                rho, p = sp[k][key]["rho"], sp[k][key]["p"]
+                sig = p < 0.05
+                ax.scatter(rho, i + dy, marker=mk, s=60, color=col if sig else "white", edgecolor=col, linewidth=1.8, zorder=3)
+                if sig:
+                    ax.text(rho, i + dy + 0.3, f"ρ = {rho:.2f}, p = {p:.4f}", fontsize=8.5, ha="center", va="center")
+        ax.set_ylim(len(inds) - 0.5, -0.6)
+        ax.set_xlim(-0.3, 0.95)
+        ax.set_yticks(range(len(inds)))
+        ax.set_yticklabels([lab for _, lab in inds] if j == 0 else [], fontsize=9.5, color=INK)
+        ax.set_title(f"{ttl}: ρ", loc="left", fontsize=10, fontweight="bold")
+        clean(ax, "x")
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 5. non-residential recall per city
+def fig_nres_recall(out: Path) -> None:
+    c = pd.read_csv(JOINT / "report/econ/gdppc/by_city.csv")
+    c["grp"] = c["region"].map(group)
+    fig = plt.figure(figsize=(10, 3.4))
+    o = c[c.grp != "US"]
+    used = head_in(fig, "GHSL misses most non-residential tiles outside the US",
+                   [f"Share of non-residential tiles found (recall), one marker per held-out city. Outside the US: GHSL "
+                    f"{o.nres_recall_ghsl.min():.0%}–{o.nres_recall_ghsl.max():.0%}, joint model "
+                    f"{o.nres_recall_model.min():.0%}–{o.nres_recall_model.max():.0%}."])
+    legend_markers(fig, used + 0.12, ["Joint model", "GHSL"])
+    top = 1 - (used + 0.55) / 3.4
+    ax = fig.add_axes([0.16, 0.13, 0.80, top - 0.13])
+    rows = []
+    for g in ("India", "Africa", "US"):
+        rows += [(g, "Joint model", "nres_recall_model"), (g, "GHSL", "nres_recall_ghsl")]
+    for i, (g, model, col) in enumerate(rows):
+        d = c[c.grp == g][col]
+        cc, mk = SERIES[model]
+        ax.hlines(i, d.min(), d.max(), color=GRID, lw=6, zorder=1)
+        ax.scatter(d, np.full(len(d), i), marker=mk, s=40, color=cc, edgecolor="white", linewidth=1, zorder=3)
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([f"{g} · {m}" if m == "Joint model" else "GHSL" for g, m, _ in rows], fontsize=9.5, color=INK)
+    ax.set_ylim(len(rows) - 0.5, -0.5)
+    ax.set_xlim(0, 1)
+    ax.xaxis.set_major_formatter(matplotlib.ticker.PercentFormatter(1.0))
+    ax.set_xlabel("Non-residential tiles found")
+    clean(ax, "x")
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------- 6. global fifths of GDP and HDI
+def fig_global_fifths(out: Path) -> None:
+    fig = plt.figure(figsize=(10, 3.6))
+    used = head_in(fig, "In global wealth fifths, GHSL reaches 0.80 only in the richest fifth",
+                   ["Macro F1 by fifth of all test tiles, sorted by the tile's indicator value."])
+    legend_lines(fig, 1 - (used + 0.12) / 3.6, [("Joint model", BLUE), ("GHSL", GREY)])
+    top = 1 - (used + 0.6) / 3.6
+    for j, (k, ttl) in enumerate((("gdppc", "GDP per capita"), ("hdi", "HDI"))):
+        q = pd.read_csv(JOINT / f"report/econ/{k}/by_quintile_global.csv").sort_values("q_global")
+        ax = fig.add_axes([0.07 + j * 0.48, 0.13, 0.42, top - 0.13])
+        for col, cc, mk in (("macro_f1_ghsl", GREY, "D"), ("macro_f1_model", BLUE, "o")):
+            ax.plot(q["q_global"], q[col], color=cc, lw=2, marker=mk, ms=6, mec="white", mew=1.2)
+        last = q.iloc[-1]
+        ax.text(5.12, last["macro_f1_ghsl"], f"{last['macro_f1_ghsl']:.2f}", va="center", fontsize=8.5)
+        ax.text(5.12, last["macro_f1_model"], f"{last['macro_f1_model']:.2f}", va="center", fontsize=8.5)
+        ax.set_xticks([1, 2, 3, 4, 5])
+        ax.set_xticklabels(["Poorest", "2", "3", "4", "Richest"])
+        ax.set_xlim(0.8, 5.45)
+        ax.set_ylim(0.55, 0.95)
+        if j:
+            ax.set_yticklabels([])
+        ax.set_title(ttl, loc="left", fontsize=10, fontweight="bold")
+        clean(ax)
+    fig.savefig(out, dpi=200)
+    plt.close(fig)
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "docs/reports/figures")
     out.mkdir(parents=True, exist_ok=True)
+    fig_headline(out / "headline.png")
+    fig_folds(out / "folds.png")
+    fig_region_results(out / "region_results.png")
     fig_city_gains(out / "city_gains.png")
+    fig_settlement(out / "settlement.png")
     fig_f1_gdp(out / "f1_vs_gdp.png")
+    fig_spearman(out / "spearman.png")
+    fig_nres_recall(out / "nres_recall.png")
+    fig_global_fifths(out / "global_fifths.png")
     fig_rwi(out / "rwi_fifths.png")
     fig_us_income(out / "us_income_fifths.png")
     print("wrote", sorted(p.name for p in out.glob("*.png")))
+    print(region_table().round(3).to_string())
 
 
 if __name__ == "__main__":
